@@ -30,10 +30,15 @@
 | `LEGACY_MONGODB_DB_NAME` | CLI Only | Phase 3 / 12 | Legacy MongoDB source database name (`metrimonyDB`, default) |
 | `MIGRATION_ALLOW_EXECUTE` | CLI Only | Phase 3 / 12 | Must be `"true"` to allow `npm run db:import -- --execute`; keep `"false"` otherwise |
 | `NEXT_PUBLIC_FIREBASE_*` (6 vars) | Public | Phase 4 | Firebase Authentication Web SDK configuration |
-| `FIREBASE_ADMIN_PROJECT_ID` | Server | Phase 4 | Firebase Admin SDK project ID |
+| `NEXT_PUBLIC_FIREBASE_AUTH_EMULATOR_HOST` | Public (Dev only) | Phase 4 | Optional local Firebase Auth Emulator host (`127.0.0.1:9099`; ignored in production) |
+| `FIREBASE_ADMIN_PROJECT_ID` | Server | Phase 4 | Firebase Admin SDK project ID (must match `NEXT_PUBLIC_FIREBASE_PROJECT_ID`) |
 | `FIREBASE_ADMIN_CLIENT_EMAIL` | Server | Phase 4 | Firebase Admin SDK service account email |
 | `FIREBASE_ADMIN_PRIVATE_KEY` | Server | Phase 4 | Firebase Admin SDK private key (newlines escaped as `\n`) |
-| `INITIAL_ADMIN_EMAILS` | Server | Phase 4 | Comma-separated verified bootstrap admin emails |
+| `FIREBASE_AUTH_EMULATOR_HOST` | Server (Dev only) | Phase 4 | Optional local Firebase Auth Emulator host (`127.0.0.1:9099`; blocked in production) |
+| `AUTH_SESSION_MAX_AGE_SECONDS` | Server | Phase 4 | Session cookie lifetime in seconds (`300..1209600`, default `432000` = 5 days) |
+| `AUTH_ADMIN_PROVISION_ALLOW` | CLI Only | Phase 4 | Must be `"true"` in operator shell to run `npm run auth:provision-admin`; keep `"false"` otherwise |
+| `UPSTASH_REDIS_REST_URL` | Server | Phase 4 / 11 | Upstash Redis REST endpoint for distributed auth & API rate limiting |
+| `UPSTASH_REDIS_REST_TOKEN` | Server | Phase 4 / 11 | Upstash Redis REST token |
 | `NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME` | Public | Phase 6 | Cloudinary cloud name for optimized image delivery |
 | `CLOUDINARY_API_KEY` | Server | Phase 6 | Cloudinary signed upload API key |
 | `CLOUDINARY_API_SECRET` | Server | Phase 6 | Cloudinary signed upload API secret |
@@ -41,8 +46,6 @@
 | `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | Public | Phase 9 | Stripe.js client publishable key |
 | `STRIPE_SECRET_KEY` | Server | Phase 9 | Stripe server secret key |
 | `STRIPE_WEBHOOK_SECRET` | Server | Phase 9 | Stripe webhook signing secret (`whsec_...`) |
-| `UPSTASH_REDIS_REST_URL` | Server | Phase 11 | Upstash Redis REST endpoint for rate limiting |
-| `UPSTASH_REDIS_REST_TOKEN` | Server | Phase 11 | Upstash Redis REST token |
 
 ---
 

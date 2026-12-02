@@ -3,9 +3,15 @@
 import { useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "sonner";
+import { useAuthSyncChannel } from "@/features/auth/use-auth";
 
 interface AppProvidersProps {
   children: ReactNode;
+}
+
+function AuthSyncBridge({ children }: { children: ReactNode }) {
+  useAuthSyncChannel();
+  return <>{children}</>;
 }
 
 export function AppProviders({ children }: AppProvidersProps) {
@@ -28,7 +34,7 @@ export function AppProviders({ children }: AppProvidersProps) {
 
   return (
     <QueryClientProvider client={queryClient}>
-      {children}
+      <AuthSyncBridge>{children}</AuthSyncBridge>
       <Toaster
         position="top-right"
         richColors

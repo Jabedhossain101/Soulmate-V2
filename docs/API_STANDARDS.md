@@ -67,11 +67,30 @@ export const GET = withApiHandler(async (request, { requestId }) => {
 
 - Use `parseJsonBody(request, zodSchema)` for JSON payloads (always use `.strict()` on mutation schemas to prevent mass assignment).
 - Use `parseSearchParams(request, zodSchema)` for query strings.
-- Use `parseObjectId(id)` before passing route params to MongoDB queries.
+- Use `parseUuid(id)` before passing route params to PostgreSQL / Drizzle queries.
 
 ---
 
-## 5. Health Check Endpoint
+## 5. Authentication & Private API Standards (Phase 4)
+
+All authentication and private user endpoints enforce:
+- **No-Store Caching:** `Cache-Control: no-store, private, max-age=0`, `Pragma: no-cache`, and `Vary: Cookie`.
+- **Origin & Double-Submit CSRF Verification:** Required on all state-mutating auth routes (`POST /api/auth/session`, `DELETE /api/auth/session`, `POST /api/auth/logout-all`) via `assertValidOrigin()` and `assertValidCsrf()`.
+- **Distributed Rate Limiting:** Enforced via Upstash Redis (`enforceRateLimit()`).
+- **Authoritative Server Verification:** `GET /api/auth/me`, `POST /api/auth/logout-all`, and `GET /api/admin/access-check` verify the `HttpOnly` `__session` cookie with `checkRevoked = true` and load authoritative role/status from PostgreSQL.
+
+| Endpoint | Method | Auth / Security | Purpose |
+|---|---|---|---|
+| `/api/auth/csrf` | `GET` | Rate limited | Issues `HttpOnly` `soulmate_csrf` cookie + token JSON |
+| `/api/auth/session` | `POST` | Origin + CSRF + Rate limit + Zod | Verifies Firebase ID token, syncs PostgreSQL `users`, sets `HttpOnly` `__session` |
+| `/api/auth/session` | `DELETE` | Origin + CSRF + Rate limit | Single-device logout + clears `__session` |
+| `/api/auth/me` | `GET` | `__session` verified | Returns sanitized `UserProfileDto` (`401`/`403` if invalid/restricted) |
+| `/api/auth/logout-all` | `POST` | Origin + CSRF + Rate limit + `requireAuth` | Revokes all Firebase refresh tokens across devices + clears `__session` |
+| `/api/admin/access-check` | `GET` | `requirePermission("admin:access_dashboard")` | Verifies authoritative PostgreSQL admin role (`403` for non-admins) |
+
+---
+
+## 6. Health Check Endpoint
 
 - **Route:** `GET /api/health`
 - **Cache-Control:** `no-store, max-age=0`

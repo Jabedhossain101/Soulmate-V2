@@ -15,6 +15,7 @@ erDiagram
         user_role role
         account_status account_status
         membership_tier membership_tier
+        timestamptz last_login_at
         varchar legacy_mongo_id UK
     }
 

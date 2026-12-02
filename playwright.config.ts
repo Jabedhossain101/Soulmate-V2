@@ -18,7 +18,9 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: process.platform === "win32" ? "npm.cmd run start" : "npm run start",
+    command:
+      process.env.PLAYWRIGHT_WEB_SERVER_CMD ??
+      (process.platform === "win32" ? "npm.cmd run start" : "npm run start"),
     url: "http://localhost:3000/api/health",
     reuseExistingServer: !process.env.CI,
     timeout: 120_000,

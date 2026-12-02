@@ -15,7 +15,9 @@ soulmate-v2/
 ├── drizzle.config.ts            # Drizzle Kit configuration (schema, dialect, migrations out/)
 ├── drizzle/                     # Versioned SQL migrations + meta snapshots (committed to Git)
 │   ├── 0000_flaky_shape.sql     # Initial 20-table PostgreSQL schema, 25 enums, 38 indexes
+│   ├── 0001_silky_luke_cage.sql # Phase 4 additive users auth lifecycle columns
 │   └── meta/                    # Drizzle migration journal & schema snapshot
+├── firebase.json                # Local Firebase Auth Emulator config (127.0.0.1:9099)
 ├── eslint.config.mjs            # Strict ESLint + Next.js + TypeScript + Prettier
 ├── next.config.ts               # Security headers, Cloudinary images, legacy redirects
 ├── playwright.config.ts         # Playwright E2E configuration
@@ -29,34 +31,43 @@ soulmate-v2/
 │   ├── db-check.ts              # Live Neon connectivity & DB identity guard verifier
 │   ├── db-migrate.ts            # Drizzle SQL migration runner (uses DATABASE_URL_UNPOOLED)
 │   ├── db-seed.ts               # Development-only idempotent synthetic PostgreSQL seed
-│   └── db-import-legacy.ts      # Safe legacy import CLI (--dry-run default, --fixtures, --execute)
+│   ├── db-import-legacy.ts      # Safe legacy import CLI (--dry-run default, --fixtures, --execute)
+│   └── auth-provision-admin.ts  # Operator-controlled audited admin role provisioning CLI
 ├── tests/
 │   ├── mocks/server-only.ts     # Vitest server-only shim
 │   ├── setup.ts                 # Testing Library / Vitest setup
-│   ├── unit/                    # Fast isolated unit tests (28 tests)
-│   ├── integration/             # Real PostgreSQL integration tests (isolated soulmate_v2_test DB)
-│   └── e2e/                     # Playwright end-to-end specs
+│   ├── unit/                    # Fast isolated unit tests (39 tests)
+│   ├── integration/             # Real PostgreSQL + Firebase Auth Emulator integration tests
+│   └── e2e/                     # Playwright end-to-end specs (health + auth flows)
 └── src/
+    ├── proxy.ts                 # Next.js 16 lightweight optimistic session-cookie route guard
     ├── app/                     # Next.js App Router pages, layouts, and Route Handlers
+    │   ├── (auth)/              # /login, /register, /forgot-password, /reset-password, /verify-email, /account-status
+    │   ├── dashboard/           # Protected member dashboard & /dashboard/settings shells
+    │   ├── admin/               # Protected admin RBAC boundary shell
     │   ├── api/health/route.ts  # Liveness + live PostgreSQL readiness (`SELECT 1`) endpoint
+    │   ├── api/auth/**          # /csrf, /session (POST/DELETE), /me, /logout-all
+    │   ├── api/admin/access-check/route.ts # Authoritative PostgreSQL admin RBAC verification
     │   ├── globals.css          # Design system tokens & Tailwind v4 theme
     │   ├── layout.tsx           # Root layout (Fonts, Skip link, AppProviders)
     │   ├── page.tsx             # Foundation landing shell
     │   ├── loading.tsx          # Global loading boundary
     │   ├── error.tsx            # Global error boundary
     │   └── not-found.tsx        # Branded 404 page
-    ├── components/              # UI primitives, shared states, providers, layouts
-    ├── features/                # Feature-sliced UI & client hooks (Phases 4–10)
+    ├── components/              # UI primitives, auth shell/inputs, shared states, providers
+    ├── features/
+    │   └── auth/                # Client Firebase auth flows, BroadcastChannel sync, RHF+Zod forms
     ├── server/
+    │   ├── auth/                # HttpOnly session cookies (`session.ts`) & RBAC (`rbac.ts`)
     │   ├── db/
     │   │   └── schema/          # 20 Drizzle PostgreSQL tables, 25 enums, relations & barrel export
     │   ├── repositories/        # Ownership-aware, parameterized Drizzle repositories
-    │   ├── services/            # Biodata privacy serializer, state transition guards
+    │   ├── services/            # User identity sync, biodata privacy serializer, state guards
     │   └── policies/            # Privacy & contact authorization policy functions
     ├── lib/
     │   ├── database/            # Neon serverless pool client, config, guard, errors, transactions, health, query-utils
-    │   ├── security/            # AppError, sanitization, UUID/Zod validation, redacting logger, API wrapper
-    │   ├── firebase/            # Firebase client & admin integrations (Phase 4)
+    │   ├── firebase/            # Firebase Web client (`inMemoryPersistence`), Admin SDK, error mapper
+    │   ├── security/            # AppError, CSRF/Origin, Upstash rate limit, redirect sanitizer, redacting logger, API wrapper
     │   ├── realtime/            # Ably real-time client/server utilities (Phase 8)
     │   ├── api-client.ts        # Typed browser fetch wrapper
     │   └── utils.ts             # `cn()` className utility

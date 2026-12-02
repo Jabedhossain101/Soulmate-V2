@@ -45,11 +45,19 @@ export const serverEnvSchema = publicEnvSchema.extend({
     z.enum(["true", "false"]).optional()
   ),
 
-  // Firebase Admin SDK (Phase 4+)
+  // Firebase Admin SDK & Auth Session Policy (Phase 4+)
   FIREBASE_ADMIN_PROJECT_ID: optionalNonEmpty,
   FIREBASE_ADMIN_CLIENT_EMAIL: z.preprocess(emptyToUndefined, z.string().email().optional()),
   FIREBASE_ADMIN_PRIVATE_KEY: optionalNonEmpty,
-  INITIAL_ADMIN_EMAILS: optionalNonEmpty,
+  FIREBASE_AUTH_EMULATOR_HOST: optionalNonEmpty,
+  AUTH_SESSION_MAX_AGE_SECONDS: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().min(300).max(1_209_600).default(432_000)
+  ),
+  AUTH_ADMIN_PROVISION_ALLOW: z.preprocess(
+    emptyToUndefined,
+    z.enum(["true", "false"]).optional()
+  ),
 
   // Cloudinary (Phase 6+)
   CLOUDINARY_API_KEY: optionalNonEmpty,

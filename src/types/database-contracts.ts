@@ -25,6 +25,7 @@ export interface UserProfileDto {
   verificationStatus: VerificationStatus;
   membershipTier: MembershipTier;
   membershipExpiresAt: string | null;
+  lastLoginAt: string | null;
   createdAt: string;
 }
 

@@ -37,6 +37,17 @@ All audit, architecture, database, security, migration, and developer guides liv
   - [Database Testing Guide](docs/DATABASE_TESTING_GUIDE.md)
   - [Phase 3 PostgreSQL Completion Report](docs/PHASE_03_POSTGRESQL_COMPLETION_REPORT.md)
   - [Historical Phase 3 MongoDB Report (Superseded)](docs/PHASE_03_COMPLETION_REPORT.md)
+- **Phase 4 Authentication, Authorization & Identity Management:**
+  - [Authentication Architecture](docs/AUTHENTICATION_ARCHITECTURE.md)
+  - [Authentication Flows (Mermaid)](docs/AUTHENTICATION_FLOWS.md)
+  - [Firebase Setup Guide](docs/FIREBASE_SETUP.md)
+  - [PostgreSQL User Synchronization](docs/POSTGRESQL_USER_SYNCHRONIZATION.md)
+  - [Session Management](docs/SESSION_MANAGEMENT.md)
+  - [RBAC & Permission Matrix](docs/RBAC_PERMISSION_MATRIX.md)
+  - [Auth Security Controls](docs/AUTH_SECURITY.md)
+  - [Admin Provisioning CLI](docs/ADMIN_PROVISIONING.md)
+  - [Auth Testing Guide](docs/AUTH_TESTING_GUIDE.md)
+  - [Phase 4 Completion Report](docs/PHASE_04_COMPLETION_REPORT.md)
 
 ## Quick Start
 
@@ -66,4 +77,5 @@ npm run db:check
 npm run db:seed
 npm run db:studio
 npm run db:import:dry -- --fixtures
+npm run auth:provision-admin
 ```
