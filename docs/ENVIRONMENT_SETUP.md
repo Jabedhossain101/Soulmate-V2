@@ -10,7 +10,7 @@
    ```
 2. Populate only the variables needed for your current phase.
 3. **Never** commit `.env.local` (it is blocked by `.gitignore`).
-4. **Never** point `MONGODB_URI` to the legacy production database (`metrimonyDB`). `src/lib/database/mongoose.ts` actively blocks connections to `metrimonyDB` in non-production environments.
+4. **Never** point `MONGODB_URI` or `MONGODB_DB_NAME` to the legacy production database (`metrimonyDB`). `src/lib/database/guard.ts` unconditionally rejects `metrimonyDB` in all environments.
 
 ---
 
@@ -21,8 +21,11 @@
 | `NODE_ENV` | Server | Phase 2 | Runtime mode (`development` / `test` / `production`) |
 | `NEXT_PUBLIC_APP_URL` | Public | Phase 2 | Canonical app URL (`http://localhost:3000` locally) |
 | `LOG_LEVEL` | Server | Phase 2 | Structured log verbosity (`debug` / `info` / `warn` / `error`) |
-| `MONGODB_URI` | Server | Phase 3 | Isolated dev/staging/prod MongoDB Atlas connection string |
-| `MONGODB_DB_NAME` | Server | Phase 3 | Explicit MongoDB database name (e.g., `soulmate_v2_dev`) |
+| `MONGODB_URI` | Server | Phase 3 | Isolated `soulmate_v2_dev` / `soulmate_v2_prod` Atlas connection string (least-privilege user) |
+| `MONGODB_DB_NAME` | Server | Phase 3 | Explicit target DB name (`soulmate_v2_dev` locally, `soulmate_v2_prod` in prod) |
+| `MIGRATION_SOURCE_MONGODB_URI` | CLI Only | Phase 3 / 12 | Read-only connection string for legacy `metrimonyDB` (never used by Next.js runtime) |
+| `MIGRATION_SOURCE_DB_NAME` | CLI Only | Phase 3 / 12 | Legacy source DB name (`metrimonyDB`) |
+| `MIGRATION_ALLOW_EXECUTE` | CLI Only | Phase 3 / 12 | Must be `"true"` to allow `db:migrate -- --execute`; keep `"false"` otherwise |
 | `NEXT_PUBLIC_FIREBASE_*` (6 vars) | Public | Phase 4 | Firebase Authentication Web SDK configuration |
 | `FIREBASE_ADMIN_PROJECT_ID` | Server | Phase 4 | Firebase Admin SDK project ID |
 | `FIREBASE_ADMIN_CLIENT_EMAIL` | Server | Phase 4 | Firebase Admin SDK service account email |
@@ -44,4 +47,4 @@
 
 - **Public config:** Validated in `src/config/env.ts` using Zod (`publicEnvSchema`).
 - **Server config:** Validated in `src/config/env.server.ts` using Zod (`serverEnvSchema`) protected by `import "server-only"`.
-- **Phased enforcement:** Future-phase credentials are optional during Phase 2 so the foundation boots and tests cleanly without fake credentials. Any service that requires a specific key invokes `requireServerEnvKey("KEY_NAME")` at runtime.
+- **Database allowlist:** `src/lib/database/guard.ts` verifies both `MONGODB_URI` path and `MONGODB_DB_NAME` against `soulmate_v2_dev`, `soulmate_v2_prod`, and `soulmate_v2_test*` independently of `NODE_ENV` alone.

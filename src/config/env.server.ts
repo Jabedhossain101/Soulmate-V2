@@ -17,9 +17,17 @@ export const serverEnvSchema = publicEnvSchema.extend({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
 
-  // Database (optional during Phase 2 scaffold; required when DB connection is invoked)
+  // Database (Phase 3+)
   MONGODB_URI: mongoUriSchema,
   MONGODB_DB_NAME: optionalNonEmpty,
+
+  // Migration CLI (explicit, separate source credentials)
+  MIGRATION_SOURCE_MONGODB_URI: mongoUriSchema,
+  MIGRATION_SOURCE_DB_NAME: optionalNonEmpty,
+  MIGRATION_ALLOW_EXECUTE: z.preprocess(
+    emptyToUndefined,
+    z.enum(["true", "false"]).optional()
+  ),
 
   // Firebase Admin SDK (Phase 4+)
   FIREBASE_ADMIN_PROJECT_ID: optionalNonEmpty,
@@ -65,6 +73,10 @@ export function getServerEnv(): ServerEnv {
     cachedServerEnv = parseServerEnv(process.env);
   }
   return cachedServerEnv;
+}
+
+export function resetServerEnvCache(): void {
+  cachedServerEnv = null;
 }
 
 export function requireServerEnvKey<K extends keyof ServerEnv>(key: K): NonNullable<ServerEnv[K]> {

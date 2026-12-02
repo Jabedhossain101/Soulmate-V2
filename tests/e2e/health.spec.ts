@@ -7,7 +7,12 @@ test("health endpoint returns 200 with safe status payload", async ({ request })
   const body = await response.json();
   expect(body.success).toBe(true);
   expect(body.data.status).toBe("ok");
+  expect(body.data.liveness).toBe("ok");
   expect(body.data.service).toBe("soulmate-v2");
+  expect(body.data.database).toEqual({
+    configured: false,
+    status: "not_configured",
+  });
   expect(typeof body.requestId).toBe("string");
 });
 

@@ -17,53 +17,47 @@ soulmate-v2/
 ├── playwright.config.ts         # Playwright E2E configuration
 ├── tsconfig.json                # Strict TypeScript (`noUncheckedIndexedAccess`, `noImplicitAny`)
 ├── vitest.config.ts             # Vitest unit test configuration (jsdom)
-├── docs/                        # Phase 1 & Phase 2 architecture, security, and guides
-├── scripts/                     # Migration & maintenance scripts (Phase 3+)
+├── vitest.integration.config.ts # Vitest MongoDB integration configuration (node)
+├── docs/                        # Phase 1, 2 & 3 architecture, schema, security, and guides
+├── scripts/                     # Controlled DB & migration CLI tools (never run on startup)
+│   ├── lib/load-env.ts          # CLI .env.local loader
+│   ├── migrations/              # Versioned legacy migration types, transformers, fixtures, runner
+│   ├── db-check.ts              # DB connectivity & isolation verifier
+│   ├── db-indexes.ts            # Controlled index creation across all 17 models
+│   ├── db-seed.ts               # Development-only synthetic database seed
+│   └── db-migrate.ts            # Safe migration CLI (--dry-run default, --fixtures, --execute)
 ├── tests/
+│   ├── mocks/server-only.ts     # Vitest server-only shim
 │   ├── setup.ts                 # Testing Library / Vitest setup
 │   ├── unit/                    # Fast isolated unit tests
+│   ├── integration/             # Real MongoDB integration tests (mongodb-memory-server)
 │   └── e2e/                     # Playwright end-to-end specs
 └── src/
     ├── app/                     # Next.js App Router pages, layouts, and Route Handlers
-    │   ├── api/health/route.ts  # Node.js runtime health endpoint
+    │   ├── api/health/route.ts  # Liveness + live MongoDB readiness health endpoint
     │   ├── globals.css          # Design system tokens & Tailwind v4 theme
     │   ├── layout.tsx           # Root layout (Fonts, Skip link, AppProviders)
     │   ├── page.tsx             # Foundation landing shell
     │   ├── loading.tsx          # Global loading boundary
     │   ├── error.tsx            # Global error boundary
     │   └── not-found.tsx        # Branded 404 page
-    ├── components/
-    │   ├── ui/                  # shadcn/ui primitives (Button, Input, Label, Dialog, Skeleton, FormField)
-    │   ├── shared/              # Reusable state components (EmptyState, ErrorState, LoadingSpinner)
-    │   ├── providers/           # Client providers (TanStack Query, Sonner Toaster)
-    │   └── layouts/             # Shared Public, Dashboard, and Admin shells (Phase 5+)
+    ├── components/              # UI primitives, shared states, providers, layouts
     ├── features/                # Feature-sliced UI & client hooks (Phases 4–10)
-    │   ├── auth/
-    │   ├── biodata/
-    │   ├── matchmaking/
-    │   ├── favourites/
-    │   ├── messaging/
-    │   ├── notifications/
-    │   ├── payments/
-    │   └── admin/
-    ├── server/                  # Server-only domain backend (Phases 3–10)
-    │   ├── models/              # Mongoose schemas & models
-    │   ├── repositories/        # Data-access queries
-    │   ├── services/            # Business logic & orchestration
-    │   └── policies/            # Authorization & privacy rules
+    ├── server/
+    │   ├── models/              # 17 strictly typed Mongoose models + index registry
+    │   ├── repositories/        # Ownership-aware, sanitized DB repositories
+    │   ├── services/            # Counters, biodata DTO serializer, state transition guards
+    │   └── policies/            # Privacy & contact authorization policy functions
     ├── lib/
-    │   ├── database/            # Serverless-safe Mongoose connection manager
+    │   ├── database/            # Isolation guard (`guard.ts`), Mongoose singleton, query utils
     │   ├── security/            # AppError, sanitization, validation, structured logger, API wrapper
     │   ├── firebase/            # Firebase client & admin integrations (Phase 4)
     │   ├── realtime/            # Ably real-time client/server utilities (Phase 8)
     │   ├── api-client.ts        # Typed browser fetch wrapper
     │   └── utils.ts             # `cn()` className utility
-    ├── config/
-    │   ├── env.ts               # Public Zod environment parser
-    │   ├── env.server.ts        # Server-only Zod environment parser (`server-only`)
-    │   └── site.ts              # Brand metadata constants
-    ├── schemas/                 # Shared Zod validation schemas (client + server)
-    ├── types/                   # Shared TypeScript contracts (`api.ts`, `common.ts`)
+    ├── config/                  # `env.ts`, `env.server.ts`, `site.ts`
+    ├── schemas/                 # Shared Zod boundary validation schemas (client + server)
+    ├── types/                   # `api.ts`, `common.ts`, `database-contracts.ts`
     ├── hooks/                   # Reusable React hooks
     └── stores/                  # Minimal Zustand UI stores (`ui-store.ts`)
 ```
