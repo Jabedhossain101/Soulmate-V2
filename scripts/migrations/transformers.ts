@@ -1,4 +1,3 @@
-import { Types } from "mongoose";
 import {
   DIVISIONS,
   FAMILY_TYPES,
@@ -19,28 +18,22 @@ import {
   type UserRole,
 } from "@/types/common";
 import { calculateAgeFromDob } from "@/schemas/biodata.schema";
+import { assertLegacyObjectId, deterministicUuidFromLegacyId } from "./deterministic-uuid";
 import type {
   LegacyDataset,
+  LegacyIdMappingInput,
   MigrationConflict,
   MigrationErrorItem,
   MigrationOrphan,
-  TransformedBiodata,
-  TransformedContactRequest,
-  TransformedFavourite,
-  TransformedPremiumRequest,
-  TransformedSuccessStory,
-  TransformedUser,
+  TransformedBiodataPg,
+  TransformedContactRequestPg,
+  TransformedFavouritePg,
+  TransformedPremiumRequestPg,
+  TransformedSuccessStoryPg,
+  TransformedUserPg,
 } from "./types";
 
 const OBJECT_ID_HEX = /^[a-f\d]{24}$/i;
-
-export function toObjectIdOrThrow(raw: string | Types.ObjectId): Types.ObjectId {
-  if (raw instanceof Types.ObjectId) return raw;
-  if (!OBJECT_ID_HEX.test(raw)) {
-    throw new Error(`Invalid legacy ObjectId: ${raw}`);
-  }
-  return new Types.ObjectId(raw);
-}
 
 export function normalizeDivision(raw: string | undefined): Division | null {
   if (!raw) return null;
@@ -76,26 +69,28 @@ function parsePositiveNumber(raw: number | string | undefined): number | null {
   return Math.floor(parsed);
 }
 
-export interface TransformedDatasetResult {
-  users: TransformedUser[];
-  biodatas: TransformedBiodata[];
-  favourites: TransformedFavourite[];
-  contactRequests: TransformedContactRequest[];
-  premiumRequests: TransformedPremiumRequest[];
-  successStories: TransformedSuccessStory[];
+export interface TransformedDatasetPgResult {
+  users: TransformedUserPg[];
+  biodatas: TransformedBiodataPg[];
+  favourites: TransformedFavouritePg[];
+  contactRequests: TransformedContactRequestPg[];
+  premiumRequests: TransformedPremiumRequestPg[];
+  successStories: TransformedSuccessStoryPg[];
+  legacyIdMappings: LegacyIdMappingInput[];
   maxBiodataId: number;
   conflicts: MigrationConflict[];
   orphans: MigrationOrphan[];
   errors: MigrationErrorItem[];
 }
 
-export function transformLegacyDataset(dataset: LegacyDataset): TransformedDatasetResult {
+export function transformLegacyDataset(dataset: LegacyDataset): TransformedDatasetPgResult {
   const conflicts: MigrationConflict[] = [];
   const orphans: MigrationOrphan[] = [];
   const errors: MigrationErrorItem[] = [];
+  const legacyIdMappings: LegacyIdMappingInput[] = [];
 
-  const users: TransformedUser[] = [];
-  const emailToUser = new Map<string, TransformedUser>();
+  const users: TransformedUserPg[] = [];
+  const emailToUser = new Map<string, TransformedUserPg>();
   const seenUids = new Map<string, string>();
   const premiumEmailsFromBiodata = new Set<string>();
 
@@ -107,14 +102,22 @@ export function transformLegacyDataset(dataset: LegacyDataset): TransformedDatas
   }
 
   for (const raw of dataset.users) {
-    const legacyId = String(raw._id);
+    const rawIdStr = String(raw._id);
+    let legacyId: string;
+    try {
+      legacyId = assertLegacyObjectId(rawIdStr);
+    } catch {
+      errors.push({ collection: "users", legacyId: rawIdStr, reason: "Invalid ObjectId" });
+      continue;
+    }
+
     const email = normalizeEmail(raw.email);
     if (!email) {
       errors.push({ collection: "users", legacyId, reason: "Missing or invalid email" });
       continue;
     }
 
-    const uid = raw.uid?.trim() || undefined;
+    const uid = raw.uid?.trim() || null;
     const existingByEmail = emailToUser.get(email);
     if (existingByEmail) {
       const reason =
@@ -145,17 +148,11 @@ export function transformLegacyDataset(dataset: LegacyDataset): TransformedDatas
       rawRole === "premium" || raw.isPremium === true || premiumEmailsFromBiodata.has(email);
     const membershipTier: MembershipTier = isLegacyPremium ? "premium" : "free";
 
-    let objectId: Types.ObjectId;
-    try {
-      objectId = toObjectIdOrThrow(raw._id);
-    } catch {
-      errors.push({ collection: "users", legacyId, reason: "Invalid ObjectId" });
-      continue;
-    }
-
-    const transformed: TransformedUser = {
-      _id: objectId,
-      ...(uid ? { firebaseUid: uid } : {}),
+    const id = deterministicUuidFromLegacyId("users", legacyId);
+    const transformed: TransformedUserPg = {
+      id,
+      legacyMongoId: legacyId,
+      firebaseUid: uid,
       email,
       displayName: raw.name?.trim() || email.split("@")[0] || "Member",
       photoUrl: raw.photoURL?.trim() || null,
@@ -166,22 +163,28 @@ export function transformLegacyDataset(dataset: LegacyDataset): TransformedDatas
 
     users.push(transformed);
     emailToUser.set(email, transformed);
+    legacyIdMappings.push({
+      legacyCollection: "users",
+      legacyObjectId: legacyId,
+      targetTable: "users",
+      targetUuid: id,
+    });
   }
 
-  const biodatas: TransformedBiodata[] = [];
-  const biodataByObjectId = new Map<string, TransformedBiodata>();
-  const biodataByLegacyNumId = new Map<number, TransformedBiodata>();
+  const biodatas: TransformedBiodataPg[] = [];
+  const biodataByLegacyObjectId = new Map<string, TransformedBiodataPg>();
+  const biodataByLegacyNumId = new Map<number, TransformedBiodataPg>();
   const seenBiodataNums = new Set<number>();
   const seenBiodataOwners = new Set<string>();
   let maxBiodataId = 0;
 
   for (const raw of dataset.biodatas) {
-    const legacyId = String(raw._id);
-    let objectId: Types.ObjectId;
+    const rawIdStr = String(raw._id);
+    let legacyId: string;
     try {
-      objectId = toObjectIdOrThrow(raw._id);
+      legacyId = assertLegacyObjectId(rawIdStr);
     } catch {
-      errors.push({ collection: "biodatas", legacyId, reason: "Invalid ObjectId" });
+      errors.push({ collection: "biodatas", legacyId: rawIdStr, reason: "Invalid ObjectId" });
       continue;
     }
 
@@ -201,7 +204,7 @@ export function transformLegacyDataset(dataset: LegacyDataset): TransformedDatas
       continue;
     }
 
-    if (seenBiodataOwners.has(owner._id.toString())) {
+    if (seenBiodataOwners.has(owner.id)) {
       conflicts.push({
         collection: "biodatas",
         legacyId,
@@ -263,10 +266,12 @@ export function transformLegacyDataset(dataset: LegacyDataset): TransformedDatas
     const clampedExpectedAge =
       expectedAge !== null ? Math.min(100, Math.max(18, expectedAge)) : null;
 
-    const transformed: TransformedBiodata = {
-      _id: objectId,
+    const id = deterministicUuidFromLegacyId("biodatas", legacyId);
+    const transformed: TransformedBiodataPg = {
+      id,
+      legacyMongoId: legacyId,
       biodataId: numId,
-      userId: owner._id,
+      userId: owner.id,
       biodataType,
       fullName: raw.name?.trim() || owner.displayName,
       dob: parsedDob,
@@ -303,22 +308,28 @@ export function transformLegacyDataset(dataset: LegacyDataset): TransformedDatas
     };
 
     seenBiodataNums.add(numId);
-    seenBiodataOwners.add(owner._id.toString());
+    seenBiodataOwners.add(owner.id);
     if (numId > maxBiodataId) maxBiodataId = numId;
 
     biodatas.push(transformed);
-    biodataByObjectId.set(objectId.toString(), transformed);
+    biodataByLegacyObjectId.set(legacyId, transformed);
     biodataByLegacyNumId.set(numId, transformed);
+    legacyIdMappings.push({
+      legacyCollection: "biodatas",
+      legacyObjectId: legacyId,
+      targetTable: "biodatas",
+      targetUuid: id,
+    });
   }
 
-  function resolveBiodataRef(rawRef: string | number | undefined): TransformedBiodata | null {
+  function resolveBiodataRef(rawRef: string | number | undefined): TransformedBiodataPg | null {
     if (rawRef === undefined || rawRef === null) return null;
     if (typeof rawRef === "number") {
       return biodataByLegacyNumId.get(rawRef) ?? null;
     }
-    const trimmed = rawRef.trim();
+    const trimmed = rawRef.trim().toLowerCase();
     if (OBJECT_ID_HEX.test(trimmed)) {
-      return biodataByObjectId.get(trimmed) ?? null;
+      return biodataByLegacyObjectId.get(trimmed) ?? null;
     }
     const asNum = Number(trimmed);
     if (Number.isInteger(asNum) && asNum > 0) {
@@ -327,15 +338,15 @@ export function transformLegacyDataset(dataset: LegacyDataset): TransformedDatas
     return null;
   }
 
-  const favourites: TransformedFavourite[] = [];
+  const favourites: TransformedFavouritePg[] = [];
   const seenFavPairs = new Set<string>();
   for (const raw of dataset.favourites) {
-    const legacyId = String(raw._id);
-    let objectId: Types.ObjectId;
+    const rawIdStr = String(raw._id);
+    let legacyId: string;
     try {
-      objectId = toObjectIdOrThrow(raw._id);
+      legacyId = assertLegacyObjectId(rawIdStr);
     } catch {
-      errors.push({ collection: "favourites", legacyId, reason: "Invalid ObjectId" });
+      errors.push({ collection: "favourites", legacyId: rawIdStr, reason: "Invalid ObjectId" });
       continue;
     }
 
@@ -360,7 +371,7 @@ export function transformLegacyDataset(dataset: LegacyDataset): TransformedDatas
       continue;
     }
 
-    if (user._id.equals(targetBio.userId)) {
+    if (user.id === targetBio.userId) {
       conflicts.push({
         collection: "favourites",
         legacyId,
@@ -369,30 +380,42 @@ export function transformLegacyDataset(dataset: LegacyDataset): TransformedDatas
       continue;
     }
 
-    const pairKey = `${user._id.toString()}:${targetBio._id.toString()}`;
+    const pairKey = `${user.id}:${targetBio.id}`;
     if (seenFavPairs.has(pairKey)) {
       conflicts.push({ collection: "favourites", legacyId, reason: "Duplicate favourite pair" });
       continue;
     }
     seenFavPairs.add(pairKey);
 
+    const id = deterministicUuidFromLegacyId("favourites", legacyId);
     favourites.push({
-      _id: objectId,
-      userId: user._id,
-      targetBiodataId: targetBio._id,
+      id,
+      legacyMongoId: legacyId,
+      userId: user.id,
+      targetBiodataId: targetBio.id,
       targetUserId: targetBio.userId,
       legacyMigrated: true,
     });
+    legacyIdMappings.push({
+      legacyCollection: "favourites",
+      legacyObjectId: legacyId,
+      targetTable: "favourites",
+      targetUuid: id,
+    });
   }
 
-  const contactRequests: TransformedContactRequest[] = [];
+  const contactRequests: TransformedContactRequestPg[] = [];
   for (const raw of dataset.contactRequests) {
-    const legacyId = String(raw._id);
-    let objectId: Types.ObjectId;
+    const rawIdStr = String(raw._id);
+    let legacyId: string;
     try {
-      objectId = toObjectIdOrThrow(raw._id);
+      legacyId = assertLegacyObjectId(rawIdStr);
     } catch {
-      errors.push({ collection: "contactRequests", legacyId, reason: "Invalid ObjectId" });
+      errors.push({
+        collection: "contactRequests",
+        legacyId: rawIdStr,
+        reason: "Invalid ObjectId",
+      });
       continue;
     }
 
@@ -417,7 +440,7 @@ export function transformLegacyDataset(dataset: LegacyDataset): TransformedDatas
       continue;
     }
 
-    if (requester._id.equals(targetBio.userId)) {
+    if (requester.id === targetBio.userId) {
       conflicts.push({
         collection: "contactRequests",
         legacyId,
@@ -431,10 +454,12 @@ export function transformLegacyDataset(dataset: LegacyDataset): TransformedDatas
     const status: ContactRequestStatus =
       raw.status?.trim().toLowerCase() === "approved" ? "approved" : "pending";
 
+    const id = deterministicUuidFromLegacyId("contactRequests", legacyId);
     contactRequests.push({
-      _id: objectId,
-      requesterUserId: requester._id,
-      targetBiodataId: targetBio._id,
+      id,
+      legacyMongoId: legacyId,
+      requesterUserId: requester.id,
+      targetBiodataId: targetBio.id,
       targetUserId: targetBio.userId,
       amountMinor,
       currency: "USD",
@@ -442,17 +467,27 @@ export function transformLegacyDataset(dataset: LegacyDataset): TransformedDatas
       legacyMigrated: true,
       legacyRequesterEmail: reqEmail,
     });
+    legacyIdMappings.push({
+      legacyCollection: "contactRequests",
+      legacyObjectId: legacyId,
+      targetTable: "contact_requests",
+      targetUuid: id,
+    });
   }
 
-  const premiumRequests: TransformedPremiumRequest[] = [];
+  const premiumRequests: TransformedPremiumRequestPg[] = [];
   const seenPendingPremUsers = new Set<string>();
   for (const raw of dataset.premiumRequests) {
-    const legacyId = String(raw._id);
-    let objectId: Types.ObjectId;
+    const rawIdStr = String(raw._id);
+    let legacyId: string;
     try {
-      objectId = toObjectIdOrThrow(raw._id);
+      legacyId = assertLegacyObjectId(rawIdStr);
     } catch {
-      errors.push({ collection: "premiumRequests", legacyId, reason: "Invalid ObjectId" });
+      errors.push({
+        collection: "premiumRequests",
+        legacyId: rawIdStr,
+        reason: "Invalid ObjectId",
+      });
       continue;
     }
 
@@ -485,7 +520,7 @@ export function transformLegacyDataset(dataset: LegacyDataset): TransformedDatas
           : "pending";
 
     if (status === "pending") {
-      if (seenPendingPremUsers.has(user._id.toString())) {
+      if (seenPendingPremUsers.has(user.id)) {
         conflicts.push({
           collection: "premiumRequests",
           legacyId,
@@ -493,28 +528,40 @@ export function transformLegacyDataset(dataset: LegacyDataset): TransformedDatas
         });
         continue;
       }
-      seenPendingPremUsers.add(user._id.toString());
+      seenPendingPremUsers.add(user.id);
     }
 
+    const id = deterministicUuidFromLegacyId("premiumRequests", legacyId);
     premiumRequests.push({
-      _id: objectId,
-      userId: user._id,
-      biodataId: targetBio._id,
+      id,
+      legacyMongoId: legacyId,
+      userId: user.id,
+      biodataId: targetBio.id,
       requestedTier: "premium",
       status,
       legacyMigrated: true,
       legacyApplicantEmail: email,
     });
+    legacyIdMappings.push({
+      legacyCollection: "premiumRequests",
+      legacyObjectId: legacyId,
+      targetTable: "premium_requests",
+      targetUuid: id,
+    });
   }
 
-  const successStories: TransformedSuccessStory[] = [];
+  const successStories: TransformedSuccessStoryPg[] = [];
   for (const raw of dataset.successStories) {
-    const legacyId = String(raw._id);
-    let objectId: Types.ObjectId;
+    const rawIdStr = String(raw._id);
+    let legacyId: string;
     try {
-      objectId = toObjectIdOrThrow(raw._id);
+      legacyId = assertLegacyObjectId(rawIdStr);
     } catch {
-      errors.push({ collection: "successStories", legacyId, reason: "Invalid ObjectId" });
+      errors.push({
+        collection: "successStories",
+        legacyId: rawIdStr,
+        reason: "Invalid ObjectId",
+      });
       continue;
     }
 
@@ -533,8 +580,10 @@ export function transformLegacyDataset(dataset: LegacyDataset): TransformedDatas
     const rawRating = parsePositiveNumber(raw.reviewStar);
     const rating = rawRating !== null ? Math.min(5, Math.max(1, rawRating)) : 5;
 
+    const id = deterministicUuidFromLegacyId("successStories", legacyId);
     successStories.push({
-      _id: objectId,
+      id,
+      legacyMongoId: legacyId,
       submittedByUserId: null,
       selfBiodataId: String(raw.selfBiodataId).trim(),
       partnerBiodataId: String(raw.partnerBiodataId).trim(),
@@ -546,6 +595,12 @@ export function transformLegacyDataset(dataset: LegacyDataset): TransformedDatas
       isFeatured: false,
       legacyMigrated: true,
     });
+    legacyIdMappings.push({
+      legacyCollection: "successStories",
+      legacyObjectId: legacyId,
+      targetTable: "success_stories",
+      targetUuid: id,
+    });
   }
 
   return {
@@ -555,6 +610,7 @@ export function transformLegacyDataset(dataset: LegacyDataset): TransformedDatas
     contactRequests,
     premiumRequests,
     successStories,
+    legacyIdMappings,
     maxBiodataId,
     conflicts,
     orphans,

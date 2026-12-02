@@ -1,33 +1,31 @@
-# Soulmate 2.0 — Database Backup, Cutover & Rollback Runbook
+# Soulmate 2.0 — PostgreSQL Backup, Recovery & Rollback Runbook
 
 ---
 
-## 1. Backup & Recovery Policy
+## 1. Neon Backup & Point-in-Time Recovery (PITR)
 
-- **MongoDB Atlas Continuous Cloud Backups & Point-in-Time Recovery (PITR):** Enable on production cluster prior to Phase 12 launch with daily snapshots and 7–35 day PITR window.
-- **Pre-Migration Snapshot:** Mandatory on-demand Atlas snapshot of both `metrimonyDB` (source) and `soulmate_v2_prod` (target) immediately before executing `npm run db:migrate`.
-- **Legacy Preservation Guarantee:** Legacy `metrimonyDB` is accessed with a **read-only** MongoDB user during migration and is never altered, renamed, or dropped.
-
----
-
-## 2. Safe Migration & Cutover Sequence (Phase 12)
-
-1. Place legacy application in brief read-only maintenance notice.
-2. Take fresh MongoDB Atlas snapshots of `metrimonyDB` and `soulmate_v2_prod`.
-3. Run `npm run db:migrate:dry` against production read-only source and review `conflicts`, `orphans`, and `errors` counts.
-4. Resolve any reported UID/email conflicts before proceeding.
-5. Set `MIGRATION_ALLOW_EXECUTE=true` temporarily in a secure local/CI operator session and run `npm run db:migrate -- --execute`.
-6. Run `npm run db:indexes` on `soulmate_v2_prod` and verify index counts match `DATABASE_INDEX_STRATEGY.md`.
-7. Verify record reconciliation counts (`scanned === valid + skipped`) and test `/api/health`.
-8. Unset `MIGRATION_ALLOW_EXECUTE` immediately (`MIGRATION_ALLOW_EXECUTE=false`).
+Neon Serverless PostgreSQL stores data in copy-on-write storage pages with continuous WAL history:
+- **Instant Branching for Pre-Migration Snapshots:** Before applying any staging or production Drizzle migration or running `npm run db:import -- --execute`, create a named Neon branch snapshot (e.g., `pre-migration-YYYYMMDD-HHMM`) from the target branch.
+- **Point-in-Time Restore (PITR):** Neon allows restoring a branch to any exact timestamp or LSN within the project's retention window without overwriting history.
+- **Logical Backups (`pg_dump`):** Before Phase 12 production cutover, also capture an encrypted logical dump (`pg_dump --format=custom --no-owner`) into secure off-platform storage for compliance archival.
 
 ---
 
-## 3. Rollback Procedures
+## 2. Schema Migration Rollback Strategy
 
-- **Scenario A — Migration Script Error Mid-Run:**
-  - `db:migrate` uses idempotent `$setOnInsert` upserts by `_id` and never touches `metrimonyDB`. Fix the data issue and re-run, or restore `soulmate_v2_prod` to the pre-migration snapshot.
-- **Scenario B — Post-Cutover Application Regression:**
-  - Because `metrimonyDB` remains 100% untouched, repoint production DNS/Vercel alias back to the legacy deployment immediately with zero legacy data loss.
-- **Scenario C — Accidental Bad Schema/Index Change:**
-  - Never auto-drop indexes in app startup. Drop only the specific problematic new index manually in Atlas Shell / Compass after verification.
+1. **Additive-First Rule:** Structure production Drizzle migrations as additive changes (`CREATE TABLE`, `ADD COLUMN ... NULL`, `CREATE INDEX CONCURRENTLY` where needed) before removing deprecated columns in a follow-up release.
+2. **Pre-Deploy Verification:** Every `drizzle/XXXX_*.sql` file is tested on an ephemeral Neon branch before merging to `main`.
+3. **If a Migration Fails Mid-Deploy:**
+   - Drizzle executes each migration statement deterministically against `DATABASE_URL_UNPOOLED`.
+   - Do **not** deploy the new Next.js build until `npm run db:migrate` exits `0`.
+   - If a schema regression is discovered post-deploy:
+     - **Option A (Preferred — Forward Fix):** Author and apply a corrective forward Drizzle migration while keeping application compatibility.
+     - **Option B (Emergency — Branch Restore):** Restore the Neon branch to the pre-migration PITR timestamp/branch snapshot and re-alias Vercel to the prior stable deployment.
+
+---
+
+## 3. Legacy Cutover & Refactor Rollback Safety
+
+- **Legacy Isolation:** `legacy-client/`, `legacy-server/`, and legacy MongoDB `metrimonyDB` are never modified during development, staging rehearsal, or import execution.
+- **Zero-Data-Loss Cutover Fallback:** During Phase 12 production cutover, if any unexpected issue occurs in `soulmate-v2`, traffic can be routed back to the legacy deployment immediately while Neon preserves the full audit trail (`legacy_id_mappings`, `audit_logs`).
+- **Pre-PostgreSQL Code Checkpoint:** The superseded Phase 3 MongoDB/Mongoose implementation remains preserved in Git commit `8e919cc` (`Backup Phase 3 before PostgreSQL migration`) for audit reference.

@@ -1,16 +1,11 @@
 import { apiSuccess, withApiHandler } from "@/lib/security/api-response";
-import {
-  connectToDatabase,
-  getDatabaseReadyState,
-  isDatabaseConfigured,
-  pingDatabase,
-} from "@/lib/database/mongoose";
+import { checkDatabaseHealth } from "@/lib/database/health";
 
 export const GET = withApiHandler(async (_request, { requestId }) => {
-  const dbConfigured = isDatabaseConfigured();
   const timestamp = new Date().toISOString();
+  const dbHealth = await checkDatabaseHealth();
 
-  if (!dbConfigured) {
+  if (!dbHealth.configured) {
     return apiSuccess(
       {
         status: "ok",
@@ -18,10 +13,7 @@ export const GET = withApiHandler(async (_request, { requestId }) => {
         readiness: "degraded",
         service: "soulmate-v2",
         timestamp,
-        database: {
-          configured: false,
-          status: "not_configured",
-        },
+        database: dbHealth,
       },
       {
         requestId,
@@ -31,51 +23,7 @@ export const GET = withApiHandler(async (_request, { requestId }) => {
     );
   }
 
-  try {
-    await connectToDatabase();
-    const pingOk = await pingDatabase();
-    const state = getDatabaseReadyState();
-
-    if (!pingOk || state !== "connected") {
-      return apiSuccess(
-        {
-          status: "degraded",
-          liveness: "ok",
-          readiness: "unhealthy",
-          service: "soulmate-v2",
-          timestamp,
-          database: {
-            configured: true,
-            status: "unreachable",
-          },
-        },
-        {
-          requestId,
-          status: 503,
-          headers: { "Cache-Control": "no-store, max-age=0" },
-        }
-      );
-    }
-
-    return apiSuccess(
-      {
-        status: "ok",
-        liveness: "ok",
-        readiness: "ready",
-        service: "soulmate-v2",
-        timestamp,
-        database: {
-          configured: true,
-          status: "connected",
-        },
-      },
-      {
-        requestId,
-        status: 200,
-        headers: { "Cache-Control": "no-store, max-age=0" },
-      }
-    );
-  } catch {
+  if (dbHealth.status !== "ready") {
     return apiSuccess(
       {
         status: "degraded",
@@ -83,10 +31,7 @@ export const GET = withApiHandler(async (_request, { requestId }) => {
         readiness: "unhealthy",
         service: "soulmate-v2",
         timestamp,
-        database: {
-          configured: true,
-          status: "unreachable",
-        },
+        database: dbHealth,
       },
       {
         requestId,
@@ -95,4 +40,20 @@ export const GET = withApiHandler(async (_request, { requestId }) => {
       }
     );
   }
+
+  return apiSuccess(
+    {
+      status: "ok",
+      liveness: "ok",
+      readiness: "ready",
+      service: "soulmate-v2",
+      timestamp,
+      database: dbHealth,
+    },
+    {
+      requestId,
+      status: 200,
+      headers: { "Cache-Control": "no-store, max-age=0" },
+    }
+  );
 });

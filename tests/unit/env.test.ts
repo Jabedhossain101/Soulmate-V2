@@ -20,22 +20,26 @@ describe("Environment configuration validation", () => {
     ).toThrow("Invalid public environment configuration");
   });
 
-  it("parses valid server env without requiring future-phase integrations", () => {
+  it("parses valid PostgreSQL server env without requiring future-phase integrations", () => {
     const parsed = parseServerEnv({
       NODE_ENV: "development",
       LOG_LEVEL: "info",
-      MONGODB_URI: "mongodb+srv://user:pass@cluster.mongodb.net/soulmate_v2_dev",
+      DATABASE_ENV: "development",
+      DATABASE_URL: "postgresql://user:pass@ep-example-pooler.aws.neon.tech/soulmate_v2_dev?sslmode=require",
+      DATABASE_URL_UNPOOLED:
+        "postgresql://user:pass@ep-example.aws.neon.tech/soulmate_v2_dev?sslmode=require",
     });
 
     expect(parsed.NODE_ENV).toBe("development");
-    expect(parsed.MONGODB_URI).toContain("mongodb+srv://");
+    expect(parsed.DATABASE_ENV).toBe("development");
+    expect(parsed.DATABASE_URL).toContain("postgresql://");
     expect(parsed.STRIPE_SECRET_KEY).toBeUndefined();
   });
 
-  it("rejects invalid MONGODB_URI protocol", () => {
+  it("rejects invalid PostgreSQL URL protocol", () => {
     expect(() =>
       parseServerEnv({
-        MONGODB_URI: "https://invalid-protocol.example.com",
+        DATABASE_URL: "https://invalid-protocol.example.com/db",
       })
     ).toThrow("Invalid server environment configuration");
   });

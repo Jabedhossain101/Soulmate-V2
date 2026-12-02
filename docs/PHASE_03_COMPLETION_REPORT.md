@@ -1,4 +1,7 @@
-# Soulmate 2.0 — Phase 3 Completion Report (Database Architecture, Data Modeling & Safe Migration)
+> [!NOTE]
+> **Superseded by PostgreSQL + Drizzle ORM Revision (2026-12-02):** This report is preserved for historical audit continuity only. The MongoDB/Mongoose persistence layer documented below has been completely replaced by **PostgreSQL (Neon Serverless) + Drizzle ORM**. See [PHASE_03_POSTGRESQL_COMPLETION_REPORT.md](PHASE_03_POSTGRESQL_COMPLETION_REPORT.md) and [POSTGRESQL_REFACTOR_PLAN.md](POSTGRESQL_REFACTOR_PLAN.md) for the active architecture.
+
+# Soulmate 2.0 — Phase 3 Completion Report (Historical MongoDB Architecture — Superseded)
 
 **Date:** 2026-11-28  
 **Workspace:** `soulmate-v2/` (Legacy repos `legacy-client/` and `legacy-server/` strictly untouched)  

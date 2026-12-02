@@ -1,6 +1,6 @@
 # Soulmate 2.0
 
-Production-grade full-stack modernization of the Soulmate matrimony platform built with **Next.js 16 App Router**, **React 19**, **TypeScript (strict mode)**, **Tailwind CSS v4**, **shadcn/ui**, **Mongoose 9**, and **Zod 4**.
+Production-grade full-stack modernization of the Soulmate matrimony platform built with **Next.js 16 App Router**, **React 19**, **TypeScript (strict mode)**, **Tailwind CSS v4**, **shadcn/ui**, **PostgreSQL (Neon Serverless)**, **Drizzle ORM**, and **Zod 4**.
 
 ## Architecture & Documentation
 
@@ -22,7 +22,10 @@ All audit, architecture, database, security, migration, and developer guides liv
   - [API Standards](docs/API_STANDARDS.md)
   - [Testing Guide](docs/TESTING_GUIDE.md)
   - [Phase 2 Completion Report](docs/PHASE_02_COMPLETION_REPORT.md)
-- **Phase 3 Database & Migration Guides:**
+- **Phase 3 PostgreSQL & Drizzle Guides (Active Architecture):**
+  - [PostgreSQL Refactor Plan](docs/POSTGRESQL_REFACTOR_PLAN.md)
+  - [Neon Setup Guide](docs/NEON_SETUP.md)
+  - [Drizzle ORM Guide](docs/DRIZZLE_ORM_GUIDE.md)
   - [Database Architecture](docs/DATABASE_ARCHITECTURE.md)
   - [Database Schema Reference](docs/DATABASE_SCHEMA.md)
   - [Database ERD](docs/DATABASE_ERD.md)
@@ -32,13 +35,17 @@ All audit, architecture, database, security, migration, and developer guides liv
   - [Data Privacy Policy Plan](docs/DATA_PRIVACY_POLICY_PLAN.md)
   - [Database Backup & Rollback](docs/DATABASE_BACKUP_ROLLBACK.md)
   - [Database Testing Guide](docs/DATABASE_TESTING_GUIDE.md)
-  - [Phase 3 Completion Report](docs/PHASE_03_COMPLETION_REPORT.md)
+  - [Phase 3 PostgreSQL Completion Report](docs/PHASE_03_POSTGRESQL_COMPLETION_REPORT.md)
+  - [Historical Phase 3 MongoDB Report (Superseded)](docs/PHASE_03_COMPLETION_REPORT.md)
 
 ## Quick Start
 
 ```bash
 cp .env.example .env.local
 npm install
+npm run db:check
+npm run db:migrate
+npm run db:seed
 npm run dev
 ```
 
@@ -51,9 +58,12 @@ npm run lint
 npm run typecheck
 npm run test
 npm run test:integration
+npm run test:e2e
 npm run build
+npm run db:generate
+npm run db:migrate
 npm run db:check
-npm run db:indexes
 npm run db:seed
-npm run db:migrate:dry -- --fixtures
+npm run db:studio
+npm run db:import:dry -- --fixtures
 ```

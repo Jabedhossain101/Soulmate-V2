@@ -4,7 +4,7 @@
 
 ## 1. High-Level Architecture Overview
 
-Soulmate 2.0 consolidates the legacy split SPA (`legacy-client`) + monolithic Express server (`legacy-server`) into a **unified, modular Next.js 16 App Router full-stack TypeScript application** deployed on Vercel, using Node.js runtime for Route Handlers and external managed services for persistence, real-time messaging, media, payments, and rate limiting.
+Soulmate 2.0 consolidates the legacy split SPA (`legacy-client`) + monolithic Express server (`legacy-server`) into a **unified, modular Next.js 16 App Router full-stack TypeScript application** deployed on Vercel, using Node.js runtime for Route Handlers, **Neon Serverless PostgreSQL + Drizzle ORM** as the primary relational database, and external managed services for authentication, real-time messaging, media, payments, and rate limiting.
 
 ```mermaid
 flowchart TB
@@ -19,16 +19,16 @@ flowchart TB
   end
 
   subgraph NextServer["Next.js 16 App Router (Vercel Node.js Runtime)"]
-    Proxy["Edge/Proxy Route Guard (Cookie Presence & Headers)"]
+    Proxy["Proxy / Route Guard (Cookie Presence & Headers)"]
     RH["Route Handlers (/api/**)"]
     AuthGuard["Auth & RBAC Layer (Firebase Admin Session Verify)"]
     Validators["Zod Validation Layer"]
     Services["Domain Services (Biodata, Matchmaking, Billing, Chat, Admin)"]
-    Repos["Mongoose Repository / Model Layer"]
+    Repos["Drizzle ORM Repository & Transaction Layer"]
   end
 
   subgraph External["Managed Cloud Infrastructure"]
-    Mongo["MongoDB Atlas (Primary DB)"]
+    PG["Neon Serverless PostgreSQL (Primary Relational DB)"]
     FBAdmin["Firebase Auth (Identity Provider)"]
     Ably["Ably (WebSockets, Presence, Typing, Notifications)"]
     Stripe["Stripe (Checkout, PaymentIntents, Webhooks)"]
@@ -42,7 +42,7 @@ flowchart TB
   AblyClient <-->|"Scoped Token"| Ably
   StripeJS --> Stripe
   Stripe -->|"Signed Webhook"| RH
-  RH --> AuthGuard --> Validators --> Services --> Repos --> Mongo
+  RH --> AuthGuard --> Validators --> Services --> Repos --> PG
   AuthGuard --> FBAdmin
   Services --> Ably
   Services --> Stripe
@@ -54,119 +54,61 @@ flowchart TB
 
 ## 2. Layered Modular Folder Structure (`soulmate-v2/src/`)
 
-Strict separation of concerns is enforced so UI never touches Mongoose models directly, and Route Handlers remain thin controllers:
+Strict separation of concerns is enforced so UI never touches Drizzle schemas or database clients directly, and Route Handlers remain thin controllers:
 
-```text
-soulmate-v2/
-├── docs/                           # Architecture, audit, migration & roadmap docs
-├── scripts/
-│   └── migrations/                 # Idempotent MongoDB backfill & index scripts
-├── src/
-│   ├── app/
-│   │   ├── (public)/               # Marketing, biodata search, detail, membership, stories
-│   │   ├── (auth)/                 # Login, register, forgot-password
-│   │   ├── (dashboard)/            # Authenticated member dashboard
-│   │   ├── (admin)/                # Admin operations console
-│   │   ├── api/                    # Modular Next.js Route Handlers (runtime = 'nodejs')
-│   │   ├── layout.tsx              # Root layout (Fonts, Providers, Toaster)
-│   │   ├── not-found.tsx
-│   │   └── error.tsx
-│   ├── components/
-│   │   ├── ui/                     # shadcn/ui primitives
-│   │   ├── layout/                 # Navbar, Footer, Sidebars, NotificationBell
-│   │   ├── biodata/                # Cards, Filters, Wizard, Detail sections
-│   │   ├── messaging/              # ConversationList, ChatWindow, PresenceBadge
-│   │   ├── dashboard/              # Member dashboard widgets
-│   │   └── admin/                  # Admin tables, queues, analytics charts
-│   ├── server/
-│   │   ├── config/                 # Zod-validated env.ts, constants.ts
-│   │   ├── db/
-│   │   │   ├── connect.ts          # Cached Mongoose singleton for serverless
-│   │   │   └── models/             # Strictly typed Mongoose models (18 schemas)
-│   │   ├── auth/                   # firebase-admin.ts, session.ts, guards.ts
-│   │   ├── services/               # Pure business logic (biodata, matching, billing, chat, admin, audit)
-│   │   ├── integrations/           # stripe.ts, ably.ts, cloudinary.ts, redis.ts
-│   │   └── http/                   # api-response.ts, error-handler.ts, rate-limit.ts
-│   ├── lib/
-│   │   ├── validations/            # Shared Zod schemas (client + server)
-│   │   ├── api-client.ts           # Typed fetch wrapper for TanStack Query
-│   │   └── utils.ts                # cn(), formatters, date/age helpers
-│   ├── hooks/                      # Custom hooks (useAuth, useAbly, useDebounce)
-│   ├── stores/                     # Zustand stores (chatStore, uiStore)
-│   └── types/                      # Shared domain TypeScript interfaces & DTOs
-└── tests/
-    ├── unit/                       # Vitest unit & service tests
-    ├── integration/                # Route Handler + in-memory MongoDB tests
-    └── e2e/                        # Playwright critical user journeys
-```
+- `src/app/` — App Router layouts, pages, and thin Route Handlers (`/api/health`, future domain routes).
+- `src/components/` & `src/features/` — Reusable UI primitives (`shadcn/ui`), shared states, and feature-sliced React components/hooks.
+- `src/server/db/schema/` — 20 normalized PostgreSQL tables, 25 native enums, foreign keys, CHECK constraints, and Drizzle relations.
+- `src/server/repositories/` — Type-safe Drizzle ORM data access with explicit projections, joins, transactional writes, and cursor pagination.
+- `src/server/services/` — Pure domain orchestration, privacy-aware biodata serialization, and state transition guards.
+- `src/server/policies/` — Server-side contact authorization and privacy policy rules.
+- `src/lib/database/` — Neon serverless WebSocket pool (`@neondatabase/serverless`), DB isolation guard, PostgreSQL SQLSTATE error mapper, interactive transaction wrapper, and health probe.
+- `src/lib/security/` — `AppError`, UUID/Zod validation, log redaction, and standardized `apiSuccess`/`apiError` wrappers.
+- `src/schemas/` & `src/types/` — Shared client/server Zod contracts and DTO interfaces.
+
+See [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md) for the full directory tree.
 
 ---
 
 ## 3. Core Subsystem Designs
 
-### 3.1 Authentication & Session Architecture
-- **Identity Provider:** Firebase Authentication (Email/Password + Google OAuth), preserving all existing user UIDs and credentials.
-- **Server Session:** Upon Firebase client login, client calls `POST /api/auth/session` with the Firebase ID token. The server verifies it via `firebase-admin`, upserts/links the MongoDB `users` record, and mints a signed, **HTTP-only, Secure, SameSite=Lax** session cookie (`__session`, 5-day expiry) via `adminAuth.createSessionCookie()`.
-- **Authorization:** Every protected Server Component and Route Handler calls `requireAuth()` or `requireAdmin()` which verifies the cookie with `verifySessionCookie(cookie, true)` (checking revocation) and loads live role/status/membership entitlements from MongoDB.
+### 3.1 Relational Persistence (Neon PostgreSQL + Drizzle ORM)
+- **Why PostgreSQL + Drizzle:** Matrimony domains are inherently relational and transactional — users, biodatas, physically segregated private contacts, mutual interests/matches, conversations, payments, and audit logs benefit from strict foreign keys, `CHECK` constraints, partial unique indexes, PostgreSQL `IDENTITY` sequences, and ACID multi-table transactions.
+- **Connection Pooling:** Application runtime uses Neon's PgBouncer pooled endpoint (`DATABASE_URL`) via `@neondatabase/serverless` `Pool` + `ws` (enabling full interactive `db.transaction(...)` support in Vercel serverless/Node.js runtimes). Drizzle migrations and administrative scripts use `DATABASE_URL_UNPOOLED`.
+- **Privacy Isolation:** Private contact PII (`contact_email`, `mobile_number`, `residential_address`, `guardian_contact`) is stored in a physically separate `biodata_private_contacts` table (1:1 FK to `biodatas`) and never joined in public search queries.
 
-### 3.2 Real-Time Communication (Ably)
-- **Why Ably instead of Socket.IO:** Vercel Serverless Functions cannot hold persistent WebSocket connections. Ably provides globally distributed pub/sub, presence, and typing channels that scale effortlessly with Next.js.
+### 3.2 Authentication & Session Architecture (Phase 4)
+- **Identity Provider:** Firebase Authentication (Email/Password + Google OAuth), preserving all existing user UIDs and credentials.
+- **Server Session:** Upon Firebase client login, client calls `POST /api/auth/session` with the Firebase ID token. The server verifies it via `firebase-admin`, links/upserts the PostgreSQL `users` row (`firebase_uid` unique index), and mints an **HTTP-only, Secure, SameSite=Lax** session cookie (`__session`).
+- **Authorization:** Every protected Server Component and Route Handler calls `requireAuth()` or `requireAdmin()` which verifies the cookie with revocation checking and loads live role/status/membership entitlements from PostgreSQL.
+
+### 3.3 Real-Time Communication (Ably — Phase 8)
+- **Why Ably instead of Socket.IO:** Vercel Serverless Functions cannot hold persistent WebSocket connections. Ably provides globally distributed pub/sub, presence, and typing channels.
 - **Channel Topology & Scoped Token Auth:**
   - `POST /api/ably/token` issues short-lived, capability-scoped Ably TokenRequests for the authenticated user ONLY:
-    - `user:<userId>:notifications` — `subscribe` only (server publishes notifications).
-    - `chat:<conversationId>` — `publish`, `subscribe`, `presence` ONLY for conversations where the user is an active participant of an `accepted` connection and neither user has blocked the other.
+    - `user:<userId>:notifications` — `subscribe` only.
+    - `chat:<conversationId>` — `publish`, `subscribe`, `presence` ONLY for active participants in `conversation_participants` with an accepted match and no mutual block.
 - **Message Persistence Flow:**
-  1. Client sends `POST /api/messages/[connectionId]` (validated, rate-limited, block-checked).
-  2. Server persists message to MongoDB `messages` + updates `conversations.lastMessage*` & `unreadCounts`.
-  3. Server publishes `message:new` to Ably channel `chat:<conversationId>` and `notification:new` to `user:<receiverId>:notifications`.
-  4. Typing indicators (`typing:start`/`typing:stop`) and online presence run directly on Ably ephemeral channels (no DB writes).
-  5. Read receipts call `PATCH /api/messages/[connectionId]/read`, updating `readAt` in MongoDB and publishing `message:read` on Ably.
+  1. Client sends `POST /api/messages/[conversationId]` (validated, rate-limited, block-checked).
+  2. Server persists to PostgreSQL `messages` and updates `conversations.last_message_*` + `conversation_participants.unread_count` atomically inside `withTransaction()`.
+  3. Server publishes `message:new` to Ably and `notification:new` to the recipient channel.
+  4. History queries use keyset cursor pagination `(created_at DESC, id DESC)` backed by `messages_conversation_created_id_idx`.
 
-### 3.3 Payments & Membership (Stripe)
-- **Server-Side Pricing Authority:** Prices (`contact_unlock`, `premium_monthly`, `premium_lifetime`, `gold_lifetime`) are defined exclusively in `src/server/config/plans.ts` and Stripe Price IDs — **never** accepted from the client.
+### 3.4 Payments & Membership (Stripe — Phase 9)
+- **Server-Side Pricing Authority:** Prices in integer minor units (`amount_minor`) are defined exclusively on the server and Stripe Price IDs — never accepted from the client.
 - **Fulfillment via Webhooks Only:**
-  - `POST /api/payments/checkout` creates a Stripe Checkout Session with `metadata: { userId, type, targetBiodataId, planTier }` and creates a `pending` `payments` record.
-  - `POST /api/webhooks/stripe` verifies the `stripe-signature` header against `STRIPE_WEBHOOK_SECRET`, enforces idempotency via `webhookEventId` unique index, marks `payments.status = 'succeeded'`, and atomically creates the verified `contactRequest` or activates `users.membershipTier` + `biodatas.isPremium`.
+  - `POST /api/payments/checkout` creates a Stripe Checkout Session and a `pending` `payments` row.
+  - `POST /api/webhooks/stripe` verifies `stripe-signature`, enforces idempotency via partial unique `payments.webhook_event_id`, updates `payments.status = 'succeeded'`, and atomically updates `contact_requests` or `users.membership_tier` + `biodatas.is_premium` in a single PostgreSQL transaction.
 
-### 3.4 Image Storage & Photo Privacy (Cloudinary)
+### 3.5 Image Storage & Photo Privacy (Cloudinary — Phase 6)
 - Clients request a signed upload token from `POST /api/uploads/signature` (restricted to `image/jpeg`, `image/png`, `image/webp`, max 5 MB).
-- **Server-Enforced Photo Blur:** When a biodata has `privacySetting === 'blurred'` (or `'accepted_only'`), and the viewer is NOT authorized (owner, admin, or accepted connection), the API returns a **server-side Cloudinary blurred transformation URL** (`e_blur:1500,q_auto`) — never the raw unblurred original URL!
+- **Server-Enforced Photo Blur:** When a biodata has `privacy_setting = 'blurred'` (or `'accepted_only'`), unauthorized viewers receive a server-side Cloudinary blurred transformation URL (`e_blur:1500,q_auto`) — never the raw original URL.
 
-### 3.5 Compatibility Scoring Engine
-- Pure TypeScript service (`src/server/services/matching.service.ts`) scoring candidate biodatas against the viewer's `partnerPreferences` (0–100%):
-  - Age range match (25%)
-  - Division / location match (15%)
-  - Religion / sect & practice level (20%)
-  - Education & occupation alignment (15%)
-  - Marital status & family values (15%)
-  - Height / lifestyle preference (10%)
+### 3.6 Compatibility Scoring Engine (Phase 7)
+- Pure TypeScript service (`src/server/services/matching.service.ts`) scoring candidate biodatas against the viewer's `partner_preferences` row (0–100%) using weighted criteria (age, division, religion/sect/practice, education/occupation, marital status/family values, height/lifestyle).
 
 ---
 
 ## 4. Required Environment Variables
 
-All variables are validated at boot via `src/server/config/env.ts` (Zod).
-
-| Variable | Visibility | Purpose |
-|---|---|---|
-| `MONGODB_URI` | Server only | MongoDB Atlas connection string (dev/staging/prod isolated) |
-| `NEXT_PUBLIC_FIREBASE_API_KEY` | Public | Firebase Web SDK |
-| `NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN` | Public | Firebase Web SDK |
-| `NEXT_PUBLIC_FIREBASE_PROJECT_ID` | Public | Firebase Web SDK |
-| `NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET` | Public | Firebase Web SDK |
-| `NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID` | Public | Firebase Web SDK |
-| `NEXT_PUBLIC_FIREBASE_APP_ID` | Public | Firebase Web SDK |
-| `FIREBASE_ADMIN_PROJECT_ID` | Server only | Firebase Admin SDK |
-| `FIREBASE_ADMIN_CLIENT_EMAIL` | Server only | Firebase Admin SDK |
-| `FIREBASE_ADMIN_PRIVATE_KEY` | Server only | Firebase Admin SDK (escaped newlines) |
-| `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | Public | Stripe.js client |
-| `STRIPE_SECRET_KEY` | Server only | Stripe server SDK |
-| `STRIPE_WEBHOOK_SECRET` | Server only | Stripe webhook HMAC verification |
-| `ABLY_API_KEY` | Server only | Ably token minting & server publishing |
-| `NEXT_PUBLIC_CLOUDINARY_CLOUD_NAME` | Public | Cloudinary delivery URLs |
-| `CLOUDINARY_API_KEY` | Server only | Signed upload generation |
-| `CLOUDINARY_API_SECRET` | Server only | Signed upload generation |
-| `UPSTASH_REDIS_REST_URL` | Server only | Upstash Redis rate limiting & caching |
-| `UPSTASH_REDIS_REST_TOKEN` | Server only | Upstash Redis auth |
-| `NEXT_PUBLIC_APP_URL` | Public | Canonical app URL for redirects & Stripe callbacks |
-| `INITIAL_ADMIN_EMAILS` | Server only | Comma-separated bootstrap admin emails (replaces hardcoded email) |
+All variables are validated via `src/config/env.ts` and `src/config/env.server.ts` (Zod). See [ENVIRONMENT_SETUP.md](ENVIRONMENT_SETUP.md) for the complete reference table including `DATABASE_ENV`, `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, and future Phase 4–11 integration secrets.

@@ -1,4 +1,3 @@
-import type { Types } from "mongoose";
 import type {
   BiodataType,
   ContactRequestStatus,
@@ -14,7 +13,7 @@ import type {
 } from "@/types/common";
 
 export interface LegacyUserDoc {
-  _id: string | Types.ObjectId;
+  _id: string | { toString(): string };
   uid?: string;
   name?: string;
   email?: string;
@@ -24,7 +23,7 @@ export interface LegacyUserDoc {
 }
 
 export interface LegacyBiodataDoc {
-  _id: string | Types.ObjectId;
+  _id: string | { toString(): string };
   biodataId?: number | string;
   biodataType?: string;
   name?: string;
@@ -58,45 +57,36 @@ export interface LegacyBiodataDoc {
 }
 
 export interface LegacyFavouriteDoc {
-  _id: string | Types.ObjectId;
+  _id: string | { toString(): string };
   userEmail?: string;
   biodataId?: string | number;
-  name?: string;
-  permanentDivision?: string;
-  occupation?: string;
 }
 
 export interface LegacyContactRequestDoc {
-  _id: string | Types.ObjectId;
+  _id: string | { toString(): string };
   biodataId?: string | number;
   email?: string;
   userEmail?: string;
-  name?: string;
-  mobile?: string;
-  paymentMethodId?: string;
   price?: number | string;
   status?: string;
-  requestedAt?: string | Date;
 }
 
 export interface LegacyPremiumRequestDoc {
-  _id: string | Types.ObjectId;
+  _id: string | { toString(): string };
   biodataId?: string | number;
   name?: string;
   email?: string;
   status?: string;
-  createdAt?: string | Date;
 }
 
 export interface LegacySuccessStoryDoc {
-  _id: string | Types.ObjectId;
+  _id: string | { toString(): string };
   selfBiodataId?: string | number;
   partnerBiodataId?: string | number;
   image?: string;
   review?: string;
   marriageDate?: string | Date;
   reviewStar?: number | string;
-  createdAt?: string | Date;
 }
 
 export interface LegacyDataset {
@@ -149,15 +139,24 @@ export interface MigrationReport {
   finishedAt: string;
   maxBiodataId: number;
   collections: Record<keyof LegacyDataset, CollectionMigrationStats>;
+  legacyIdMappingsCount: number;
   conflicts: MigrationConflict[];
   orphans: MigrationOrphan[];
   errors: MigrationErrorItem[];
   checkpoints: MigrationCheckpoint[];
 }
 
-export interface TransformedUser {
-  _id: Types.ObjectId;
-  firebaseUid?: string;
+export interface LegacyIdMappingInput {
+  legacyCollection: string;
+  legacyObjectId: string;
+  targetTable: string;
+  targetUuid: string;
+}
+
+export interface TransformedUserPg {
+  id: string;
+  legacyMongoId: string;
+  firebaseUid: string | null;
   email: string;
   displayName: string;
   photoUrl: string | null;
@@ -166,10 +165,11 @@ export interface TransformedUser {
   legacyMigrated: true;
 }
 
-export interface TransformedBiodata {
-  _id: Types.ObjectId;
+export interface TransformedBiodataPg {
+  id: string;
+  legacyMongoId: string;
   biodataId: number;
-  userId: Types.ObjectId;
+  userId: string;
   biodataType: BiodataType;
   fullName: string;
   dob: Date;
@@ -204,19 +204,21 @@ export interface TransformedBiodata {
   legacyMigrated: true;
 }
 
-export interface TransformedFavourite {
-  _id: Types.ObjectId;
-  userId: Types.ObjectId;
-  targetBiodataId: Types.ObjectId;
-  targetUserId: Types.ObjectId;
+export interface TransformedFavouritePg {
+  id: string;
+  legacyMongoId: string;
+  userId: string;
+  targetBiodataId: string;
+  targetUserId: string;
   legacyMigrated: true;
 }
 
-export interface TransformedContactRequest {
-  _id: Types.ObjectId;
-  requesterUserId: Types.ObjectId;
-  targetBiodataId: Types.ObjectId;
-  targetUserId: Types.ObjectId;
+export interface TransformedContactRequestPg {
+  id: string;
+  legacyMongoId: string;
+  requesterUserId: string;
+  targetBiodataId: string;
+  targetUserId: string;
   amountMinor: number;
   currency: string;
   status: ContactRequestStatus;
@@ -224,18 +226,20 @@ export interface TransformedContactRequest {
   legacyRequesterEmail: string;
 }
 
-export interface TransformedPremiumRequest {
-  _id: Types.ObjectId;
-  userId: Types.ObjectId;
-  biodataId: Types.ObjectId;
+export interface TransformedPremiumRequestPg {
+  id: string;
+  legacyMongoId: string;
+  userId: string;
+  biodataId: string;
   requestedTier: "premium";
   status: PremiumRequestStatus;
   legacyMigrated: true;
   legacyApplicantEmail: string;
 }
 
-export interface TransformedSuccessStory {
-  _id: Types.ObjectId;
+export interface TransformedSuccessStoryPg {
+  id: string;
+  legacyMongoId: string;
   submittedByUserId: null;
   selfBiodataId: string;
   partnerBiodataId: string;

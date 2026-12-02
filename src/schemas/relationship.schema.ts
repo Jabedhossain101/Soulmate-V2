@@ -8,17 +8,17 @@ import {
   MARITAL_STATUSES,
   PRACTICE_LEVELS,
 } from "@/types/common";
-import { objectIdSchema } from "@/schemas/common";
+import { uuidSchema } from "@/schemas/common";
 
 export const createFavouriteSchema = z
   .object({
-    targetBiodataId: objectIdSchema,
+    targetBiodataId: uuidSchema,
   })
   .strict();
 
 export const createInterestSchema = z
   .object({
-    receiverBiodataId: objectIdSchema,
+    receiverBiodataId: uuidSchema,
     message: z.string().trim().max(500).optional(),
   })
   .strict();
@@ -31,7 +31,7 @@ export const transitionInterestSchema = z
 
 export const createContactRequestSchema = z
   .object({
-    targetBiodataId: objectIdSchema,
+    targetBiodataId: uuidSchema,
   })
   .strict();
 
@@ -44,7 +44,7 @@ export const transitionContactRequestSchema = z
 
 export const createBlockSchema = z
   .object({
-    blockedUserId: objectIdSchema,
+    blockedUserId: uuidSchema,
     reason: z.string().trim().max(300).optional(),
   })
   .strict();

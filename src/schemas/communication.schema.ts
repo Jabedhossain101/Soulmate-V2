@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { MESSAGE_TYPES } from "@/types/common";
-import { objectIdSchema } from "@/schemas/common";
 
 export const createMessageSchema = z
   .object({
@@ -12,7 +11,7 @@ export const createMessageSchema = z
 
 export const cursorMessagesQuerySchema = z
   .object({
-    cursor: objectIdSchema.optional(),
+    cursor: z.string().trim().min(10).max(200).optional(),
     limit: z.coerce.number().int().min(1).max(100).default(30),
   })
   .strict();

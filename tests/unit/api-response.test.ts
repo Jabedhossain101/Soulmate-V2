@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { apiError, apiSuccess, withApiHandler } from "@/lib/security/api-response";
 import { ForbiddenError } from "@/lib/security/errors";
-import { parseObjectId, parseWithSchema } from "@/lib/security/validation";
+import { parseUuid, parseWithSchema } from "@/lib/security/validation";
 import { REQUEST_ID_HEADER } from "@/lib/security/request-id";
 
 describe("API response and validation utilities", () => {
@@ -55,9 +55,11 @@ describe("API response and validation utilities", () => {
     expect(body.error.code).toBe("INTERNAL_ERROR");
   });
 
-  it("validates 24-char ObjectIds and Zod schemas", () => {
-    expect(parseObjectId("507f1f77bcf86cd799439011")).toBe("507f1f77bcf86cd799439011");
-    expect(() => parseObjectId("invalid-id")).toThrow("Invalid id format");
+  it("validates RFC 4122 UUIDs and Zod schemas", () => {
+    expect(parseUuid("11111111-1111-4111-8111-111111111101")).toBe(
+      "11111111-1111-4111-8111-111111111101"
+    );
+    expect(() => parseUuid("not-a-uuid")).toThrow("Invalid id format");
 
     const schema = z.object({ age: z.number().min(18) }).strict();
     expect(parseWithSchema(schema, { age: 25 })).toEqual({ age: 25 });

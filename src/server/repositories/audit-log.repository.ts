@@ -1,10 +1,11 @@
 import "server-only";
-import { Types } from "mongoose";
-import { connectToDatabase } from "@/lib/database/mongoose";
+import { count, desc } from "drizzle-orm";
+import { getDb } from "@/lib/database/client";
 import { buildPaginationMeta } from "@/lib/database/query-utils";
+import type { DbExecutor } from "@/lib/database/transactions";
 import { redactSensitiveData } from "@/lib/security/logger";
-import { parseObjectId } from "@/lib/security/validation";
-import { AuditLogModel, type IAuditLog } from "@/server/models/audit-log.model";
+import { parseUuid } from "@/lib/security/validation";
+import { auditLogs, type AuditLogRow } from "@/server/db/schema/audit-logs";
 import type { UserRole } from "@/types/common";
 import type { PaginatedResult } from "@/types/database-contracts";
 
@@ -22,13 +23,12 @@ export interface AppendAuditLogInput {
 }
 
 export const auditLogRepository = {
-  async append(input: AppendAuditLogInput): Promise<IAuditLog> {
-    await connectToDatabase();
-    const [created] = await AuditLogModel.create([
-      {
-        actorUserId: input.actorUserId
-          ? new Types.ObjectId(parseObjectId(input.actorUserId, "actorUserId"))
-          : null,
+  async append(input: AppendAuditLogInput, executor?: DbExecutor): Promise<AuditLogRow> {
+    const db = executor ?? getDb();
+    const [created] = await db
+      .insert(auditLogs)
+      .values({
+        actorUserId: input.actorUserId ? parseUuid(input.actorUserId, "actorUserId") : null,
         actorRole: input.actorRole,
         action: input.action,
         resourceType: input.resourceType,
@@ -42,32 +42,38 @@ export const auditLogRepository = {
           : null,
         ipAddress: input.ipAddress ?? null,
         userAgent: input.userAgent ?? null,
-      },
-    ]);
+      })
+      .returning();
+
     if (!created) {
-      throw new Error("Audit log creation returned empty result");
+      throw new Error("Audit log insert returned empty result");
     }
-    return created.toObject() as IAuditLog;
+    return created;
   },
 
-  async listRecent(page = 1, limit = 25): Promise<PaginatedResult<IAuditLog>> {
-    await connectToDatabase();
+  async listRecent(
+    page = 1,
+    limit = 25,
+    executor?: DbExecutor
+  ): Promise<PaginatedResult<AuditLogRow>> {
+    const db = executor ?? getDb();
     const safePage = Math.max(1, page);
     const safeLimit = Math.min(Math.max(1, limit), 100);
-    const skip = (safePage - 1) * safeLimit;
+    const offset = (safePage - 1) * safeLimit;
 
-    const [items, total] = await Promise.all([
-      AuditLogModel.find({})
-        .sort({ createdAt: -1 })
-        .skip(skip)
+    const [items, totalRows] = await Promise.all([
+      db
+        .select()
+        .from(auditLogs)
+        .orderBy(desc(auditLogs.createdAt), desc(auditLogs.id))
         .limit(safeLimit)
-        .lean<IAuditLog[]>(),
-      AuditLogModel.countDocuments({}),
+        .offset(offset),
+      db.select({ total: count() }).from(auditLogs),
     ]);
 
     return {
       items,
-      meta: buildPaginationMeta(safePage, safeLimit, total),
+      meta: buildPaginationMeta(safePage, safeLimit, totalRows[0]?.total ?? 0),
     };
   },
 };

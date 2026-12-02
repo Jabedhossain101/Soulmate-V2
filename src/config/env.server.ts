@@ -2,28 +2,44 @@ import "server-only";
 import { z } from "zod";
 import { emptyToUndefined, optionalNonEmpty, optionalUrl, publicEnvSchema } from "./env";
 
-const mongoUriSchema = z.preprocess(
+const postgresUrlSchema = z.preprocess(
+  emptyToUndefined,
+  z
+    .string()
+    .refine(
+      (val) => val.startsWith("postgresql://") || val.startsWith("postgres://"),
+      "PostgreSQL URL must start with postgresql:// or postgres://"
+    )
+    .optional()
+);
+
+const legacyMongoUriSchema = z.preprocess(
   emptyToUndefined,
   z
     .string()
     .refine(
       (val) => val.startsWith("mongodb://") || val.startsWith("mongodb+srv://"),
-      "MONGODB_URI must start with mongodb:// or mongodb+srv://"
+      "LEGACY_MONGODB_URI must start with mongodb:// or mongodb+srv://"
     )
     .optional()
 );
+
+export const DATABASE_ENVS = ["development", "test", "staging", "production"] as const;
+export type DatabaseEnv = (typeof DATABASE_ENVS)[number];
 
 export const serverEnvSchema = publicEnvSchema.extend({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
 
-  // Database (Phase 3+)
-  MONGODB_URI: mongoUriSchema,
-  MONGODB_DB_NAME: optionalNonEmpty,
+  // Primary Database: Neon PostgreSQL (Phase 3+)
+  DATABASE_ENV: z.preprocess(emptyToUndefined, z.enum(DATABASE_ENVS).default("development")),
+  DATABASE_URL: postgresUrlSchema,
+  DATABASE_URL_UNPOOLED: postgresUrlSchema,
+  TEST_DATABASE_URL: postgresUrlSchema,
 
-  // Migration CLI (explicit, separate source credentials)
-  MIGRATION_SOURCE_MONGODB_URI: mongoUriSchema,
-  MIGRATION_SOURCE_DB_NAME: optionalNonEmpty,
+  // Optional Legacy MongoDB Import CLI Only (never used by Next.js runtime)
+  LEGACY_MONGODB_URI: legacyMongoUriSchema,
+  LEGACY_MONGODB_DB_NAME: optionalNonEmpty,
   MIGRATION_ALLOW_EXECUTE: z.preprocess(
     emptyToUndefined,
     z.enum(["true", "false"]).optional()

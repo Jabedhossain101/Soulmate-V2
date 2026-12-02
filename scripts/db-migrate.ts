@@ -1,84 +1,47 @@
-import { MongoClient } from "mongodb";
+import path from "node:path";
+import { sql } from "drizzle-orm";
+import { migrate } from "drizzle-orm/neon-serverless/migrator";
 import { loadCliEnvironment } from "./lib/load-env";
-import { getServerEnv } from "@/config/env.server";
-import { disconnectDatabase } from "@/lib/database/mongoose";
-import { SYNTHETIC_LEGACY_FIXTURES } from "./migrations/fixtures";
-import { runLegacyMigration } from "./migrations/runner";
-import type {
-  LegacyBiodataDoc,
-  LegacyContactRequestDoc,
-  LegacyDataset,
-  LegacyFavouriteDoc,
-  LegacyPremiumRequestDoc,
-  LegacySuccessStoryDoc,
-  LegacyUserDoc,
-} from "./migrations/types";
-
-async function readSourceDatabase(uri: string, dbName: string): Promise<LegacyDataset> {
-  const client = new MongoClient(uri, {
-    readPreference: "secondaryPreferred",
-    serverSelectionTimeoutMS: 5_000,
-  });
-
-  try {
-    await client.connect();
-    const db = client.db(dbName);
-    const [users, biodatas, favourites, contactRequests, premiumRequests, successStories] =
-      await Promise.all([
-        db.collection<LegacyUserDoc>("users").find({}).toArray(),
-        db.collection<LegacyBiodataDoc>("biodatas").find({}).toArray(),
-        db.collection<LegacyFavouriteDoc>("favourites").find({}).toArray(),
-        db.collection<LegacyContactRequestDoc>("contactRequests").find({}).toArray(),
-        db.collection<LegacyPremiumRequestDoc>("premiumRequests").find({}).toArray(),
-        db.collection<LegacySuccessStoryDoc>("successStories").find({}).toArray(),
-      ]);
-
-    return { users, biodatas, favourites, contactRequests, premiumRequests, successStories };
-  } finally {
-    await client.close();
-  }
-}
+import { createDirectDatabaseClient } from "@/lib/database/client";
+import { getDatabaseRuntimeConfig } from "@/lib/database/config";
+import { assertConnectedDatabaseIdentity, validateDatabaseTarget } from "@/lib/database/guard";
 
 async function main(): Promise<void> {
   loadCliEnvironment();
+  const cfg = getDatabaseRuntimeConfig();
+  const migrationUrl = cfg.directUrl;
 
-  const args = process.argv.slice(2);
-  const executeFlag = args.includes("--execute");
-  const dryRun = !executeFlag || args.includes("--dry-run");
-  const useFixtures = args.includes("--fixtures");
-  const env = getServerEnv();
-
-  let dataset: LegacyDataset;
-  let sourceMode: "fixtures" | "mongodb";
-
-  if (useFixtures) {
-    dataset = SYNTHETIC_LEGACY_FIXTURES;
-    sourceMode = "fixtures";
-  } else {
-    if (!env.MIGRATION_SOURCE_MONGODB_URI) {
-      process.stderr.write(
-        "Error: MIGRATION_SOURCE_MONGODB_URI is required unless --fixtures is specified.\n"
-      );
-      process.exitCode = 1;
-      return;
-    }
-    const sourceDbName = env.MIGRATION_SOURCE_DB_NAME ?? "metrimonyDB";
-    dataset = await readSourceDatabase(env.MIGRATION_SOURCE_MONGODB_URI, sourceDbName);
-    sourceMode = "mongodb";
+  if (!migrationUrl) {
+    process.stderr.write("Error: DATABASE_URL_UNPOOLED (or DATABASE_URL) is not configured.\n");
+    process.exitCode = 1;
+    return;
   }
 
+  const { resolvedDbName } = validateDatabaseTarget({
+    url: migrationUrl,
+    databaseEnv: cfg.databaseEnv,
+    operation: "migrate",
+  });
+
+  const { pool, db } = createDirectDatabaseClient(migrationUrl);
   try {
-    const report = await runLegacyMigration({
-      dryRun,
-      allowExecute: env.MIGRATION_ALLOW_EXECUTE === "true",
-      dataset,
-      sourceMode,
-      targetUri: env.MONGODB_URI,
-      targetDbName: env.MONGODB_DB_NAME,
-    });
-    process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+    const res = await db.execute<{ db_name: string }>(sql`SELECT current_database() AS db_name`);
+    const actualDb = res.rows[0]?.db_name ?? "";
+    assertConnectedDatabaseIdentity(actualDb, resolvedDbName);
+
+    const migrationsFolder = path.resolve(process.cwd(), "drizzle");
+    await migrate(db, { migrationsFolder });
+
+    process.stdout.write(
+      JSON.stringify({
+        status: "migrated",
+        databaseEnv: cfg.databaseEnv,
+        dbName: actualDb,
+        migrationsFolder: "drizzle",
+      }) + "\n"
+    );
   } finally {
-    await disconnectDatabase();
+    await pool.end();
   }
 }
 

@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("health endpoint returns 200 with safe status payload", async ({ request }) => {
+test("health endpoint returns 200 with safe PostgreSQL status payload", async ({ request }) => {
   const response = await request.get("/api/health");
   expect(response.status()).toBe(200);
 
@@ -9,10 +9,7 @@ test("health endpoint returns 200 with safe status payload", async ({ request })
   expect(body.data.status).toBe("ok");
   expect(body.data.liveness).toBe("ok");
   expect(body.data.service).toBe("soulmate-v2");
-  expect(body.data.database).toEqual({
-    configured: false,
-    status: "not_configured",
-  });
+  expect(["ready", "not_configured"]).toContain(body.data.database.status);
   expect(typeof body.requestId).toBe("string");
 });
 

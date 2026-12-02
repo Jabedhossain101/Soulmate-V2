@@ -95,7 +95,7 @@ export interface CursorPaginatedResult<T> {
 }
 
 // =============================================================================
-// Planned Future Collection Contracts (To be implemented in Phases 7-10)
+// Planned Future PostgreSQL Table Contracts (To be implemented in Phases 7-10)
 // =============================================================================
 
 export interface ProfileVerificationContract {

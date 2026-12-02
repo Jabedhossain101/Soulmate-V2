@@ -1,156 +1,203 @@
 import "server-only";
-import { Types } from "mongoose";
-import { connectToDatabase, mapDatabaseError } from "@/lib/database/mongoose";
-import { buildCanonicalPairKey } from "@/lib/database/query-utils";
-import { parseObjectId } from "@/lib/security/validation";
-import { ConversationModel, type IConversation } from "@/server/models/conversation.model";
-import { MessageModel, type IMessage } from "@/server/models/message.model";
-import { NotificationModel, type INotification } from "@/server/models/notification.model";
-import type { CursorPaginatedResult } from "@/types/database-contracts";
+import { and, count, desc, eq, lt, or } from "drizzle-orm";
+import { getDb, type AppDatabase } from "@/lib/database/client";
+import {
+  buildCanonicalPair,
+  decodeMessageCursor,
+  encodeMessageCursor,
+} from "@/lib/database/query-utils";
+import { withTransaction, type DbExecutor } from "@/lib/database/transactions";
+import { parseUuid } from "@/lib/security/validation";
+import {
+  conversationParticipants,
+  conversations,
+  type ConversationRow,
+} from "@/server/db/schema/conversations";
+import { messages, type MessageRow } from "@/server/db/schema/messages";
+import { notifications, type NotificationRow } from "@/server/db/schema/notifications";
 import type { MessageType } from "@/types/common";
+import type { CursorPaginatedResult } from "@/types/database-contracts";
 
 export const communicationRepository = {
-  async getOrCreateDirectConversation(params: {
-    userAId: string;
-    userBId: string;
-    matchId: string;
-  }): Promise<IConversation> {
-    await connectToDatabase();
-    const pairKey = buildCanonicalPairKey(params.userAId, params.userBId);
-    const [sortedA, sortedB] = pairKey.split(":");
+  async getOrCreateDirectConversation(
+    params: {
+      userAId: string;
+      userBId: string;
+      matchId: string;
+    },
+    dbOverride?: AppDatabase
+  ): Promise<ConversationRow> {
+    const canonical = buildCanonicalPair(params.userAId, params.userBId);
+    const matchId = parseUuid(params.matchId, "matchId");
 
-    const conversation = await ConversationModel.findOneAndUpdate(
-      { pairKey },
-      {
-        $setOnInsert: {
-          pairKey,
-          participants: [new Types.ObjectId(sortedA), new Types.ObjectId(sortedB)],
-          matchId: new Types.ObjectId(parseObjectId(params.matchId, "matchId")),
-          type: "direct",
-          status: "active",
-          lastActivityAt: new Date(),
-        },
-      },
-      {
-        upsert: true,
-        returnDocument: "after",
-        setDefaultsOnInsert: true,
-      }
-    ).lean<IConversation>();
+    return withTransaction(
+      async (tx) => {
+        await tx
+          .insert(conversations)
+          .values({
+            pairKey: canonical.pairKey,
+            matchId,
+            type: "direct",
+            status: "active",
+          })
+          .onConflictDoNothing({ target: conversations.pairKey });
 
-    if (!conversation) {
-      throw new Error("Conversation upsert returned empty result");
-    }
-    return conversation;
-  },
+        const [conv] = await tx
+          .select()
+          .from(conversations)
+          .where(eq(conversations.pairKey, canonical.pairKey))
+          .limit(1);
 
-  async createMessageIdempotent(params: {
-    conversationId: string;
-    senderUserId: string;
-    content: string;
-    messageType?: MessageType;
-    idempotencyKey?: string;
-  }): Promise<IMessage> {
-    await connectToDatabase();
-    const convObjId = new Types.ObjectId(
-      parseObjectId(params.conversationId, "conversationId")
-    );
-    const senderObjId = new Types.ObjectId(parseObjectId(params.senderUserId, "senderUserId"));
-
-    if (params.idempotencyKey) {
-      const existing = await MessageModel.findOne({
-        conversationId: convObjId,
-        idempotencyKey: params.idempotencyKey,
-      }).lean<IMessage>();
-      if (existing) {
-        return existing;
-      }
-    }
-
-    try {
-      const [created] = await MessageModel.create([
-        {
-          conversationId: convObjId,
-          senderUserId: senderObjId,
-          content: params.content.trim(),
-          messageType: params.messageType ?? "text",
-          ...(params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : {}),
-        },
-      ]);
-
-      if (!created) {
-        throw new Error("Message creation returned empty result");
-      }
-
-      await ConversationModel.updateOne(
-        { _id: convObjId },
-        {
-          $set: {
-            lastMessageId: created._id,
-            lastMessagePreview: created.content.slice(0, 160),
-            lastMessageSenderId: senderObjId,
-            lastActivityAt: created.createdAt,
-          },
+        if (!conv) {
+          throw new Error("Conversation lookup after upsert returned empty result");
         }
-      );
 
-      return created.toObject() as IMessage;
-    } catch (error: unknown) {
-      mapDatabaseError(error);
-    }
+        await tx
+          .insert(conversationParticipants)
+          .values([
+            { conversationId: conv.id, userId: canonical.userAId },
+            { conversationId: conv.id, userId: canonical.userBId },
+          ])
+          .onConflictDoNothing();
+
+        return conv;
+      },
+      { db: dbOverride }
+    );
   },
 
-  async listMessagesCursor(params: {
-    conversationId: string;
-    cursor?: string;
-    limit?: number;
-  }): Promise<CursorPaginatedResult<IMessage>> {
-    await connectToDatabase();
-    const convObjId = new Types.ObjectId(
-      parseObjectId(params.conversationId, "conversationId")
+  async createMessageIdempotent(
+    params: {
+      conversationId: string;
+      senderUserId: string;
+      content: string;
+      messageType?: MessageType;
+      idempotencyKey?: string;
+    },
+    dbOverride?: AppDatabase
+  ): Promise<MessageRow> {
+    const conversationId = parseUuid(params.conversationId, "conversationId");
+    const senderUserId = parseUuid(params.senderUserId, "senderUserId");
+    const trimmedContent = params.content.trim();
+
+    return withTransaction(
+      async (tx) => {
+        if (params.idempotencyKey) {
+          const [existing] = await tx
+            .select()
+            .from(messages)
+            .where(
+              and(
+                eq(messages.conversationId, conversationId),
+                eq(messages.idempotencyKey, params.idempotencyKey)
+              )
+            )
+            .limit(1);
+          if (existing) {
+            return existing;
+          }
+        }
+
+        const [created] = await tx
+          .insert(messages)
+          .values({
+            conversationId,
+            senderUserId,
+            content: trimmedContent,
+            messageType: params.messageType ?? "text",
+            idempotencyKey: params.idempotencyKey ?? null,
+          })
+          .returning();
+
+        if (!created) {
+          throw new Error("Message insert returned empty result");
+        }
+
+        await tx
+          .update(conversations)
+          .set({
+            lastMessageId: created.id,
+            lastMessagePreview: created.content.slice(0, 160),
+            lastMessageSenderId: senderUserId,
+            lastActivityAt: created.createdAt,
+            updatedAt: new Date(),
+          })
+          .where(eq(conversations.id, conversationId));
+
+        return created;
+      },
+      { db: dbOverride }
     );
+  },
+
+  async listMessagesCursor(
+    params: {
+      conversationId: string;
+      cursor?: string;
+      limit?: number;
+    },
+    executor?: DbExecutor
+  ): Promise<CursorPaginatedResult<MessageRow>> {
+    const db = executor ?? getDb();
+    const conversationId = parseUuid(params.conversationId, "conversationId");
     const safeLimit = Math.min(Math.max(params.limit ?? 30, 1), 100);
 
-    const filter: Record<string, unknown> = { conversationId: convObjId };
+    const conditions = [eq(messages.conversationId, conversationId)];
+
     if (params.cursor) {
-      const cursorObjId = new Types.ObjectId(parseObjectId(params.cursor, "cursor"));
-      filter._id = { $lt: cursorObjId };
+      const decoded = decodeMessageCursor(params.cursor);
+      const cursorCondition = or(
+        lt(messages.createdAt, decoded.createdAt),
+        and(eq(messages.createdAt, decoded.createdAt), lt(messages.id, decoded.id))
+      );
+      if (cursorCondition) {
+        conditions.push(cursorCondition);
+      }
     }
 
-    const rows = await MessageModel.find(filter)
-      .sort({ _id: -1 })
-      .limit(safeLimit + 1)
-      .lean<IMessage[]>();
+    const rows = await db
+      .select()
+      .from(messages)
+      .where(and(...conditions))
+      .orderBy(desc(messages.createdAt), desc(messages.id))
+      .limit(safeLimit + 1);
 
     const hasMore = rows.length > safeLimit;
     const items = hasMore ? rows.slice(0, safeLimit) : rows;
-    const lastItem = items[items.length - 1];
+    const last = items[items.length - 1];
 
     return {
       items,
       hasMore,
-      nextCursor: hasMore && lastItem ? lastItem._id.toString() : null,
+      nextCursor: hasMore && last ? encodeMessageCursor(last.createdAt, last.id) : null,
     };
   },
 
-  async countUnreadNotifications(recipientUserId: string): Promise<number> {
-    await connectToDatabase();
-    const validId = parseObjectId(recipientUserId, "recipientUserId");
-    return NotificationModel.countDocuments({
-      recipientUserId: validId,
-      isRead: false,
-    });
+  async countUnreadNotifications(
+    recipientUserId: string,
+    executor?: DbExecutor
+  ): Promise<number> {
+    const db = executor ?? getDb();
+    const validId = parseUuid(recipientUserId, "recipientUserId");
+    const [row] = await db
+      .select({ total: count() })
+      .from(notifications)
+      .where(and(eq(notifications.recipientUserId, validId), eq(notifications.isRead, false)));
+    return row?.total ?? 0;
   },
 
   async listRecentNotifications(
     recipientUserId: string,
-    limit = 20
-  ): Promise<INotification[]> {
-    await connectToDatabase();
-    const validId = parseObjectId(recipientUserId, "recipientUserId");
-    return NotificationModel.find({ recipientUserId: validId })
-      .sort({ createdAt: -1 })
-      .limit(Math.min(Math.max(limit, 1), 50))
-      .lean<INotification[]>();
+    limit = 20,
+    executor?: DbExecutor
+  ): Promise<NotificationRow[]> {
+    const db = executor ?? getDb();
+    const validId = parseUuid(recipientUserId, "recipientUserId");
+    return db
+      .select()
+      .from(notifications)
+      .where(eq(notifications.recipientUserId, validId))
+      .orderBy(desc(notifications.createdAt))
+      .limit(Math.min(Math.max(limit, 1), 50));
   },
 };

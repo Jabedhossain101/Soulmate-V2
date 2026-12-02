@@ -1,55 +1,65 @@
 import "server-only";
-import type { ClientSession } from "mongoose";
-import { connectToDatabase, mapDatabaseError } from "@/lib/database/mongoose";
-import { parseObjectId } from "@/lib/security/validation";
-import { UserModel, type IUser } from "@/server/models/user.model";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { getDb } from "@/lib/database/client";
+import { mapDatabaseError } from "@/lib/database/errors";
+import type { DbExecutor } from "@/lib/database/transactions";
+import { parseUuid } from "@/lib/security/validation";
+import { users, type UserRow } from "@/server/db/schema/users";
 import type { CreateUserRecordInput, UpdateUserProfileInput } from "@/schemas/user.schema";
 
 export const userRepository = {
-  async findById(userId: string): Promise<IUser | null> {
-    await connectToDatabase();
-    const validId = parseObjectId(userId, "userId");
-    return UserModel.findOne({ _id: validId, deletedAt: null }).lean<IUser>();
+  async findById(userId: string, executor?: DbExecutor): Promise<UserRow | null> {
+    const db = executor ?? getDb();
+    const validId = parseUuid(userId, "userId");
+    const [row] = await db
+      .select()
+      .from(users)
+      .where(and(eq(users.id, validId), isNull(users.deletedAt)))
+      .limit(1);
+    return row ?? null;
   },
 
-  async findByEmail(email: string): Promise<IUser | null> {
-    await connectToDatabase();
-    return UserModel.findOne({
-      email: email.trim().toLowerCase(),
-      deletedAt: null,
-    }).lean<IUser>();
+  async findByEmail(email: string, executor?: DbExecutor): Promise<UserRow | null> {
+    const db = executor ?? getDb();
+    const normalized = email.trim().toLowerCase();
+    const [row] = await db
+      .select()
+      .from(users)
+      .where(and(sql`lower(${users.email}) = ${normalized}`, isNull(users.deletedAt)))
+      .limit(1);
+    return row ?? null;
   },
 
-  async findByFirebaseUid(firebaseUid: string): Promise<IUser | null> {
-    await connectToDatabase();
-    return UserModel.findOne({
-      firebaseUid: firebaseUid.trim(),
-      deletedAt: null,
-    }).lean<IUser>();
+  async findByFirebaseUid(firebaseUid: string, executor?: DbExecutor): Promise<UserRow | null> {
+    const db = executor ?? getDb();
+    const [row] = await db
+      .select()
+      .from(users)
+      .where(and(eq(users.firebaseUid, firebaseUid.trim()), isNull(users.deletedAt)))
+      .limit(1);
+    return row ?? null;
   },
 
-  async createUser(input: CreateUserRecordInput, session?: ClientSession): Promise<IUser> {
-    await connectToDatabase();
+  async createUser(input: CreateUserRecordInput, executor?: DbExecutor): Promise<UserRow> {
+    const db = executor ?? getDb();
     try {
-      const [created] = await UserModel.create(
-        [
-          {
-            firebaseUid: input.firebaseUid,
-            email: input.email.trim().toLowerCase(),
-            displayName: input.displayName.trim(),
-            photoUrl: input.photoUrl ?? null,
-            emailVerified: input.emailVerified,
-            role: "user",
-            accountStatus: "active",
-            membershipTier: "free",
-          },
-        ],
-        session ? { session } : undefined
-      );
+      const [created] = await db
+        .insert(users)
+        .values({
+          firebaseUid: input.firebaseUid.trim(),
+          email: input.email.trim().toLowerCase(),
+          displayName: input.displayName.trim(),
+          photoUrl: input.photoUrl ?? null,
+          emailVerified: input.emailVerified,
+          role: "user",
+          accountStatus: "active",
+          membershipTier: "free",
+        })
+        .returning();
       if (!created) {
-        throw new Error("User creation returned empty result");
+        throw new Error("User insert returned empty result");
       }
-      return created.toObject() as IUser;
+      return created;
     } catch (error: unknown) {
       mapDatabaseError(error);
     }
@@ -57,23 +67,34 @@ export const userRepository = {
 
   async updateOwnProfile(
     userId: string,
-    input: UpdateUserProfileInput
-  ): Promise<IUser | null> {
-    await connectToDatabase();
-    const validId = parseObjectId(userId, "userId");
-    const updateSet: Partial<Pick<IUser, "displayName" | "photoUrl">> = {};
+    input: UpdateUserProfileInput,
+    executor?: DbExecutor
+  ): Promise<UserRow | null> {
+    const db = executor ?? getDb();
+    const validId = parseUuid(userId, "userId");
 
+    const updates: Partial<Pick<UserRow, "displayName" | "photoUrl" | "updatedAt">> = {
+      updatedAt: new Date(),
+    };
     if (input.displayName !== undefined) {
-      updateSet.displayName = input.displayName.trim();
+      updates.displayName = input.displayName.trim();
     }
     if (input.photoUrl !== undefined) {
-      updateSet.photoUrl = input.photoUrl;
+      updates.photoUrl = input.photoUrl;
     }
 
-    return UserModel.findOneAndUpdate(
-      { _id: validId, deletedAt: null, accountStatus: "active" },
-      { $set: updateSet },
-      { returnDocument: "after", runValidators: true }
-    ).lean<IUser>();
+    const [updated] = await db
+      .update(users)
+      .set(updates)
+      .where(
+        and(
+          eq(users.id, validId),
+          isNull(users.deletedAt),
+          eq(users.accountStatus, "active")
+        )
+      )
+      .returning();
+
+    return updated ?? null;
   },
 };

@@ -1,42 +1,78 @@
-# Soulmate 2.0 — Database Architecture
+# Soulmate 2.0 — PostgreSQL Database Architecture
+
+**Engine:** PostgreSQL 18 (Neon Serverless)  
+**ORM & Migrations:** Drizzle ORM (`drizzle-orm/neon-serverless`) + Drizzle Kit (`drizzle/*.sql`)  
+**Connection Layer:** `@neondatabase/serverless` WebSocket `Pool` + `ws`
 
 ---
 
-## 1. Overview & Consolidation Strategy
+## 1. Architectural Pillars
 
-Soulmate 2.0 transitions from the legacy 6-collection unindexed MongoDB database (`metrimonyDB`) to a strictly isolated, indexed, privacy-segregated MongoDB Atlas architecture (`soulmate_v2_dev` for development/staging, `soulmate_v2_prod` for future production).
-
-We evaluated all 22 proposed collections from the architectural blueprint and **implemented 17 cohesive production Mongoose models** in Phase 3 while **documenting 5 planned contracts** (`ProfileVerifications`, `Reports`, `MembershipPlans`, `Subscriptions`, `PlatformSettings`, plus `OutboxEvents` for reliable async publishing) for their respective feature phases (Phases 7–10).
-
-### Key Consolidation & Architectural Decisions
-- **Merged `InterestRequests` / `Connections` -> `interests` + `matches`:** Legacy UI referenced `connections` without any backend. Modeling `interests` (request workflow with pending partial uniqueness) separately from `matches` (canonical `pairKey` mutual match) avoids overloaded status enums and enforces bidirectional mutual uniqueness.
-- **Separated `biodatas` public attributes from `privateContact`:** Legacy stored `contactEmail` and `mobileNumber` flatly in `biodatas` and leaked them on public `GET /biodatas`. Moving `contactEmail`, `mobileNumber`, `residentialAddress`, and `guardianContact` into a `select: false` subdocument—coupled with policy-driven serializers—prevents accidental PII exposure at the database and DTO layers.
-- **Atomic `counters` collection:** Replaces legacy's race-prone `.sort({ biodataId: -1 }).limit(1)` auto-increment with atomic `$inc` sequence generation.
-- **Append-oriented `auditLogs`:** Records administrative and security-critical state changes with redacted payloads and no `updatedAt` field.
-- **Outbox & Subscription Contracts:** `OutboxEventContract` (for reliable post-write Ably/notification delivery) and `MembershipPlanContract` / `SubscriptionContract` (for Stripe billing) are formally specified in `src/types/database-contracts.ts` and will be backed by Mongoose models when Phases 8 and 9 are implemented.
-
----
-
-## 2. Implemented Models vs. Planned Future Collections
-
-### Implemented in Phase 3 (`src/server/models/` — 17 Collections)
-1. **Identity & Profile:** `CounterModel` (`counters`), `UserModel` (`users`), `BiodataModel` (`biodatas`), `PartnerPreferenceModel` (`partnerPreferences`)
-2. **Matchmaking & Relationships:** `FavouriteModel` (`favourites`), `InterestModel` (`interests`), `MatchModel` (`matches`), `ContactRequestModel` (`contactRequests`), `BlockModel` (`blocks`), `ProfileViewModel` (`profileViews`)
-3. **Communication:** `ConversationModel` (`conversations`), `MessageModel` (`messages`), `NotificationModel` (`notifications`)
-4. **Payments & Membership:** `PaymentModel` (`payments`), `PremiumRequestModel` (`premiumRequests`)
-5. **Platform & Governance:** `SuccessStoryModel` (`successStories`), `AuditLogModel` (`auditLogs`)
-
-### Planned for Phases 7–10 (Contracts Documented in `src/types/database-contracts.ts`)
-- `ProfileVerificationContract` (`profileVerifications` — Phase 7)
-- `ReportContract` (`reports` — Phase 7 / Phase 10)
-- `OutboxEventContract` (`outboxEvents` — Phase 8 transactional outbox for reliable Ably/email dispatch)
-- `MembershipPlanContract` & `SubscriptionContract` (`membershipPlans`, `subscriptions` — Phase 9)
-- `PlatformSettingsContract` (`platformSettings` — Phase 10)
+1. **Relational Normalization (20 Core Tables + 25 Native Enums):**
+   - Core entities (`users`, `biodatas`, `partner_preferences`, `favourites`, `interests`, `matches`, `contact_requests`, `blocks`, `profile_views`, `conversations`, `conversation_participants`, `messages`, `message_deletions`, `notifications`, `payments`, `premium_requests`, `success_stories`, `audit_logs`, `legacy_id_mappings`, `biodata_private_contacts`) are modeled with strict foreign keys (43 total), `CHECK` constraints, and native enums.
+2. **Physical PII Segregation:**
+   - Sensitive contact fields (`contact_email`, `mobile_number`, `residential_address`, `guardian_contact`, `internal_moderation_note`) live in `biodata_private_contacts` (1:1 FK `ON DELETE CASCADE` to `biodatas.id`).
+   - Public discovery queries (`biodataRepository.searchPublic`) query `biodatas` exclusively and never join `biodata_private_contacts`.
+3. **Database-Enforced Domain Invariants:**
+   - **Canonical match ordering:** `matches` enforces `CHECK (user_a_id < user_b_id)` + `UNIQUE (pair_key)` + `UNIQUE (user_a_id, user_b_id)` so concurrent acceptances can never create duplicate mutual matches.
+   - **No self-targeting:** `CHECK` constraints block self-favourites, self-interests, self-blocks, and self-contact-requests.
+   - **Adult age & range bounds:** `biodatas` enforces `age BETWEEN 18 AND 100`, `completion_score BETWEEN 0 AND 100`, `views_count >= 0`, and valid expected partner age ranges.
+   - **Single active pending request:** Partial unique indexes enforce at most one `pending` interest per `(sender_user_id, receiver_user_id)` and at most one `pending` premium request per `user_id`.
+   - **Payment idempotency:** Partial unique indexes on `provider_payment_intent_id`, `provider_checkout_session_id`, and `provider_event_id` guarantee idempotent Stripe webhook fulfillment, with `amount_minor` stored as integer minor units (`bigint`).
+4. **Atomic Biodata Sequence:**
+   - Legacy `counters` collection is eliminated in favor of PostgreSQL `biodatas.biodata_id INTEGER GENERATED BY DEFAULT AS IDENTITY`, supporting both automatic sequential IDs for new records and explicit legacy `biodataId` preservation during import (followed by `setval` sequence resync).
+5. **Multi-Layer Environment Isolation (`src/lib/database/guard.ts`):**
+   - Validates `DATABASE_ENV` (`development | test | staging | production`) independently of `NODE_ENV`.
+   - Enforces TLS (`sslmode=require`) on remote hosts.
+   - Blocks legacy `metrimonyDB` unconditionally and prevents dev/test runtimes or seed scripts from ever targeting production databases.
+   - Confirms live identity via `SELECT current_database()`.
 
 ---
 
-## 3. Transactional Outbox Pattern (Phase 8 Readiness)
+## 2. Persistence Layer Components (`soulmate-v2/src/`)
 
-To ensure MongoDB remains the authoritative source of truth without losing real-time Ably events or notifications if a network call fails:
-1. Domain writes (e.g., accepting an interest, creating a match, sending a message) execute inside `withTransaction()` and write both the domain state and an `OutboxEvent` (`deliveryStatus: "pending"`).
-2. A background/post-write dispatcher publishes the sanitized event (never raw PII) to Ably, increments `retryCount` with exponential backoff (`nextRetryAt`) on transient failure, and marks `deliveryStatus: "delivered"` upon acknowledgement.
+```text
+src/lib/database/
+├── config.ts        # Parses DATABASE_URL / DATABASE_URL_UNPOOLED / DATABASE_ENV
+├── guard.ts         # Environment/DB allowlist, SSL check, assertConnectedDatabaseIdentity()
+├── client.ts        # Global-cached Neon Pool singleton + direct migration client factory
+├── transactions.ts  # Interactive withTransaction() with opt-in retry for 40001/40P01
+├── errors.ts        # SQLSTATE (23505/23503/23514/22P02/40001/40P01) -> AppError mapper
+├── query-utils.ts   # Safe filter assertion, LIKE escaper, canonical pair key, base64url cursor codec
+└── health.ts        # Live SELECT 1 readiness probe (not_configured | ready | unreachable)
+
+src/server/db/schema/
+├── enums.ts                 # 25 PostgreSQL enums
+├── users.ts                 # users
+├── biodatas.ts              # biodatas + biodata_private_contacts
+├── partner-preferences.ts   # partner_preferences
+├── relationships.ts         # favourites, interests, matches, contact_requests, blocks, profile_views
+├── conversations.ts         # conversations + conversation_participants
+├── messages.ts              # messages + message_deletions
+├── notifications.ts         # notifications
+├── payments.ts              # payments + premium_requests
+├── success-stories.ts       # success_stories
+├── audit-logs.ts            # audit_logs
+├── legacy-id-mappings.ts    # legacy_id_mappings
+├── relations.ts             # Drizzle relational graph definitions
+└── index.ts                 # Unified schema barrel
+
+src/server/repositories/
+├── user.repository.ts
+├── biodata.repository.ts
+├── relationship.repository.ts
+├── communication.repository.ts
+└── audit-log.repository.ts
+```
+
+---
+
+## 3. Planned Future Tables (Phases 7–10 Contracts)
+
+TypeScript contracts for 6 future tables are defined in `src/types/database-contracts.ts` and will be introduced via additive Drizzle SQL migrations in their respective phases:
+1. `profile_verifications` (Phase 7)
+2. `reports` (Phase 7)
+3. `membership_plans` (Phase 9)
+4. `subscriptions` (Phase 9)
+5. `platform_settings` (Phase 10)
+6. `outbox_events` (Phase 8/10)

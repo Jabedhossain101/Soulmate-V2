@@ -1,4 +1,7 @@
-import type { IBiodata } from "@/server/models/biodata.model";
+import type {
+  BiodataPrivateContactRow,
+  BiodataRow,
+} from "@/server/db/schema/biodatas";
 import {
   canViewPrivateContact,
   canViewUnblurredPhoto,
@@ -7,78 +10,79 @@ import {
 import type { FullBiodataDto, PublicBiodataDto } from "@/types/database-contracts";
 
 export function toPublicBiodataDto(
-  doc: IBiodata,
+  row: BiodataRow,
   ctx: BiodataAccessContext
 ): PublicBiodataDto {
   const target = {
-    userId: doc.userId.toString(),
-    publicationStatus: doc.publicationStatus,
-    privacySetting: doc.privacySetting,
-    deletedAt: doc.deletedAt,
+    userId: row.userId,
+    publicationStatus: row.publicationStatus,
+    privacySetting: row.privacySetting,
+    deletedAt: row.deletedAt,
   };
 
   const unblurred = canViewUnblurredPhoto(target, ctx);
 
   return {
-    id: doc._id.toString(),
-    biodataId: doc.biodataId,
-    userId: doc.userId.toString(),
-    biodataType: doc.biodataType,
-    fullName: doc.fullName,
-    age: doc.age,
-    heightCm: doc.heightCm,
-    heightDisplay: doc.heightDisplay,
-    weightKg: doc.weightKg,
-    weightDisplay: doc.weightDisplay,
-    maritalStatus: doc.maritalStatus,
-    religion: doc.religion,
-    sect: doc.sect,
-    practiceLevel: doc.practiceLevel,
-    educationLevel: doc.educationLevel,
-    occupation: doc.occupation,
-    incomeRange: doc.incomeRange,
-    fathersName: doc.fathersName,
-    mothersName: doc.mothersName,
-    familyType: doc.familyType,
-    familyValues: doc.familyValues,
-    permanentDivision: doc.permanentDivision,
-    presentDivision: doc.presentDivision,
-    complexion: doc.complexion,
-    diet: doc.diet,
-    aboutMe: doc.aboutMe,
-    profileImageUrl: unblurred ? doc.profileImageUrl : null,
-    isPhotoBlurred: !unblurred && Boolean(doc.profileImageUrl),
-    expectedPartnerAgeMin: doc.expectedPartnerAgeMin,
-    expectedPartnerAgeMax: doc.expectedPartnerAgeMax,
-    expectedPartnerHeight: doc.expectedPartnerHeight,
-    expectedPartnerWeight: doc.expectedPartnerWeight,
-    privacySetting: doc.privacySetting,
-    publicationStatus: doc.publicationStatus,
-    verificationStatus: doc.verificationStatus,
-    isPremium: doc.isPremium,
-    completionScore: doc.completionScore,
-    viewsCount: doc.viewsCount,
-    createdAt: doc.createdAt.toISOString(),
-    updatedAt: doc.updatedAt.toISOString(),
+    id: row.id,
+    biodataId: row.biodataId,
+    userId: row.userId,
+    biodataType: row.biodataType,
+    fullName: row.fullName,
+    age: row.age,
+    heightCm: row.heightCm,
+    heightDisplay: row.heightDisplay,
+    weightKg: row.weightKg,
+    weightDisplay: row.weightDisplay,
+    maritalStatus: row.maritalStatus,
+    religion: row.religion,
+    sect: row.sect,
+    practiceLevel: row.practiceLevel,
+    educationLevel: row.educationLevel,
+    occupation: row.occupation,
+    incomeRange: row.incomeRange,
+    fathersName: row.fathersName,
+    mothersName: row.mothersName,
+    familyType: row.familyType,
+    familyValues: row.familyValues,
+    permanentDivision: row.permanentDivision,
+    presentDivision: row.presentDivision,
+    complexion: row.complexion,
+    diet: row.diet,
+    aboutMe: row.aboutMe,
+    profileImageUrl: unblurred ? row.profileImageUrl : null,
+    isPhotoBlurred: !unblurred && Boolean(row.profileImageUrl),
+    expectedPartnerAgeMin: row.expectedPartnerAgeMin,
+    expectedPartnerAgeMax: row.expectedPartnerAgeMax,
+    expectedPartnerHeight: row.expectedPartnerHeight,
+    expectedPartnerWeight: row.expectedPartnerWeight,
+    privacySetting: row.privacySetting,
+    publicationStatus: row.publicationStatus,
+    verificationStatus: row.verificationStatus,
+    isPremium: row.isPremium,
+    completionScore: row.completionScore,
+    viewsCount: row.viewsCount,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
 export function toAuthorizedBiodataDto(
-  doc: IBiodata,
+  row: BiodataRow,
+  privateContact: BiodataPrivateContactRow | null,
   ctx: BiodataAccessContext
 ): FullBiodataDto {
-  const publicDto = toPublicBiodataDto(doc, ctx);
+  const publicDto = toPublicBiodataDto(row, ctx);
   const contactUnlocked = canViewPrivateContact(
     {
-      userId: doc.userId.toString(),
-      publicationStatus: doc.publicationStatus,
-      privacySetting: doc.privacySetting,
-      deletedAt: doc.deletedAt,
+      userId: row.userId,
+      publicationStatus: row.publicationStatus,
+      privacySetting: row.privacySetting,
+      deletedAt: row.deletedAt,
     },
     ctx
   );
 
-  if (!contactUnlocked || !doc.privateContact) {
+  if (!contactUnlocked || !privateContact) {
     return {
       ...publicDto,
       contactUnlocked: false,
@@ -90,10 +94,10 @@ export function toAuthorizedBiodataDto(
     ...publicDto,
     contactUnlocked: true,
     privateContact: {
-      contactEmail: doc.privateContact.contactEmail ?? null,
-      mobileNumber: doc.privateContact.mobileNumber ?? null,
-      residentialAddress: doc.privateContact.residentialAddress ?? null,
-      guardianContact: doc.privateContact.guardianContact ?? null,
+      contactEmail: privateContact.contactEmail,
+      mobileNumber: privateContact.mobileNumber,
+      residentialAddress: privateContact.residentialAddress,
+      guardianContact: privateContact.guardianContact,
     },
   };
 }

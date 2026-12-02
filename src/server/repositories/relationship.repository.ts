@@ -1,14 +1,23 @@
 import "server-only";
-import { Types, type ClientSession } from "mongoose";
-import { connectToDatabase, mapDatabaseError } from "@/lib/database/mongoose";
-import { buildCanonicalPairKey } from "@/lib/database/query-utils";
+import { and, eq, or } from "drizzle-orm";
+import { getDb } from "@/lib/database/client";
+import { mapDatabaseError } from "@/lib/database/errors";
+import { buildCanonicalPair } from "@/lib/database/query-utils";
+import type { DbExecutor } from "@/lib/database/transactions";
 import { NotFoundError } from "@/lib/security/errors";
-import { parseObjectId } from "@/lib/security/validation";
-import { BlockModel, type IBlock } from "@/server/models/block.model";
-import { ContactRequestModel, type IContactRequest } from "@/server/models/contact-request.model";
-import { FavouriteModel, type IFavourite } from "@/server/models/favourite.model";
-import { InterestModel, type IInterest } from "@/server/models/interest.model";
-import { MatchModel, type IMatch } from "@/server/models/match.model";
+import { parseUuid } from "@/lib/security/validation";
+import {
+  blocks,
+  contactRequests,
+  favourites,
+  interests,
+  matches,
+  type BlockRow,
+  type ContactRequestRow,
+  type FavouriteRow,
+  type InterestRow,
+  type MatchRow,
+} from "@/server/db/schema/relationships";
 import {
   assertContactRequestTransition,
   assertInterestTransition,
@@ -16,210 +25,264 @@ import {
 import type { ContactRequestStatus, InterestStatus } from "@/types/common";
 
 export const relationshipRepository = {
-  async addFavourite(params: {
-    userId: string;
-    targetBiodataId: string;
-    targetUserId: string;
-  }): Promise<IFavourite> {
-    await connectToDatabase();
-    const userObjId = new Types.ObjectId(parseObjectId(params.userId, "userId"));
-    const biodataObjId = new Types.ObjectId(
-      parseObjectId(params.targetBiodataId, "targetBiodataId")
-    );
-    const targetUserObjId = new Types.ObjectId(parseObjectId(params.targetUserId, "targetUserId"));
-
+  async addFavourite(
+    params: {
+      userId: string;
+      targetBiodataId: string;
+      targetUserId: string;
+    },
+    executor?: DbExecutor
+  ): Promise<FavouriteRow> {
+    const db = executor ?? getDb();
     try {
-      const [created] = await FavouriteModel.create([
-        {
-          userId: userObjId,
-          targetBiodataId: biodataObjId,
-          targetUserId: targetUserObjId,
-        },
-      ]);
+      const [created] = await db
+        .insert(favourites)
+        .values({
+          userId: parseUuid(params.userId, "userId"),
+          targetBiodataId: parseUuid(params.targetBiodataId, "targetBiodataId"),
+          targetUserId: parseUuid(params.targetUserId, "targetUserId"),
+        })
+        .returning();
       if (!created) {
-        throw new Error("Favourite creation returned empty result");
+        throw new Error("Favourite insert returned empty result");
       }
-      return created.toObject() as IFavourite;
+      return created;
     } catch (error: unknown) {
       mapDatabaseError(error);
     }
   },
 
-  async removeFavourite(userId: string, favouriteId: string): Promise<boolean> {
-    await connectToDatabase();
-    const validUserId = parseObjectId(userId, "userId");
-    const validFavId = parseObjectId(favouriteId, "favouriteId");
-    const deleted = await FavouriteModel.findOneAndDelete({
-      _id: validFavId,
-      userId: validUserId,
-    }).lean();
-    return Boolean(deleted);
+  async removeFavourite(
+    userId: string,
+    favouriteId: string,
+    executor?: DbExecutor
+  ): Promise<boolean> {
+    const db = executor ?? getDb();
+    const deleted = await db
+      .delete(favourites)
+      .where(
+        and(
+          eq(favourites.id, parseUuid(favouriteId, "favouriteId")),
+          eq(favourites.userId, parseUuid(userId, "userId"))
+        )
+      )
+      .returning({ id: favourites.id });
+    return deleted.length > 0;
   },
 
-  async createInterest(params: {
-    senderUserId: string;
-    receiverUserId: string;
-    senderBiodataId: string;
-    receiverBiodataId: string;
-    message?: string;
-  }): Promise<IInterest> {
-    await connectToDatabase();
+  async createInterest(
+    params: {
+      senderUserId: string;
+      receiverUserId: string;
+      senderBiodataId: string;
+      receiverBiodataId: string;
+      message?: string;
+    },
+    executor?: DbExecutor
+  ): Promise<InterestRow> {
+    const db = executor ?? getDb();
     try {
-      const [created] = await InterestModel.create([
-        {
-          senderUserId: new Types.ObjectId(parseObjectId(params.senderUserId, "senderUserId")),
-          receiverUserId: new Types.ObjectId(
-            parseObjectId(params.receiverUserId, "receiverUserId")
-          ),
-          senderBiodataId: new Types.ObjectId(
-            parseObjectId(params.senderBiodataId, "senderBiodataId")
-          ),
-          receiverBiodataId: new Types.ObjectId(
-            parseObjectId(params.receiverBiodataId, "receiverBiodataId")
-          ),
+      const [created] = await db
+        .insert(interests)
+        .values({
+          senderUserId: parseUuid(params.senderUserId, "senderUserId"),
+          receiverUserId: parseUuid(params.receiverUserId, "receiverUserId"),
+          senderBiodataId: parseUuid(params.senderBiodataId, "senderBiodataId"),
+          receiverBiodataId: parseUuid(params.receiverBiodataId, "receiverBiodataId"),
           message: params.message ?? null,
           status: "pending",
-        },
-      ]);
+        })
+        .returning();
       if (!created) {
-        throw new Error("Interest creation returned empty result");
+        throw new Error("Interest insert returned empty result");
       }
-      return created.toObject() as IInterest;
+      return created;
     } catch (error: unknown) {
       mapDatabaseError(error);
     }
   },
 
-  async transitionInterestStatus(params: {
-    interestId: string;
-    nextStatus: Exclude<InterestStatus, "pending">;
-    session?: ClientSession;
-  }): Promise<IInterest> {
-    await connectToDatabase();
-    const validId = parseObjectId(params.interestId, "interestId");
-    const existing = await InterestModel.findById(validId, null, {
-      session: params.session,
-    });
+  async transitionInterestStatus(
+    params: {
+      interestId: string;
+      nextStatus: Exclude<InterestStatus, "pending">;
+    },
+    executor?: DbExecutor
+  ): Promise<InterestRow> {
+    const db = executor ?? getDb();
+    const validId = parseUuid(params.interestId, "interestId");
+
+    const [existing] = await db
+      .select()
+      .from(interests)
+      .where(eq(interests.id, validId))
+      .limit(1);
+
     if (!existing) {
       throw new NotFoundError("Interest request not found");
     }
 
     assertInterestTransition(existing.status, params.nextStatus);
-    existing.status = params.nextStatus;
-    existing.respondedAt = new Date();
-    await existing.save({ session: params.session });
-    return existing.toObject() as IInterest;
-  },
 
-  async createOrGetMutualMatch(params: {
-    userAId: string;
-    userBId: string;
-    interestId: string;
-    session?: ClientSession;
-  }): Promise<IMatch> {
-    await connectToDatabase();
-    const pairKey = buildCanonicalPairKey(params.userAId, params.userBId);
-    const [sortedA, sortedB] = pairKey.split(":");
-
-    const updated = await MatchModel.findOneAndUpdate(
-      { pairKey },
-      {
-        $setOnInsert: {
-          pairKey,
-          userIds: [new Types.ObjectId(sortedA), new Types.ObjectId(sortedB)],
-          interestId: new Types.ObjectId(parseObjectId(params.interestId, "interestId")),
-          status: "active",
-          matchedAt: new Date(),
-        },
-      },
-      {
-        upsert: true,
-        returnDocument: "after",
-        setDefaultsOnInsert: true,
-        ...(params.session ? { session: params.session } : {}),
-      }
-    ).lean<IMatch>();
+    const [updated] = await db
+      .update(interests)
+      .set({
+        status: params.nextStatus,
+        respondedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(interests.id, validId))
+      .returning();
 
     if (!updated) {
-      throw new Error("Match upsert returned empty result");
+      throw new NotFoundError("Interest request not found");
     }
     return updated;
   },
 
-  async blockUser(blockerUserId: string, blockedUserId: string, reason?: string): Promise<IBlock> {
-    await connectToDatabase();
+  async createOrGetMutualMatch(
+    params: {
+      userAId: string;
+      userBId: string;
+      interestId: string;
+    },
+    executor?: DbExecutor
+  ): Promise<MatchRow> {
+    const db = executor ?? getDb();
+    const canonical = buildCanonicalPair(params.userAId, params.userBId);
+    const interestId = parseUuid(params.interestId, "interestId");
+
     try {
-      const [created] = await BlockModel.create([
-        {
-          blockerUserId: new Types.ObjectId(parseObjectId(blockerUserId, "blockerUserId")),
-          blockedUserId: new Types.ObjectId(parseObjectId(blockedUserId, "blockedUserId")),
-          reason: reason ?? null,
-        },
-      ]);
-      if (!created) {
-        throw new Error("Block creation returned empty result");
+      await db
+        .insert(matches)
+        .values({
+          pairKey: canonical.pairKey,
+          userAId: canonical.userAId,
+          userBId: canonical.userBId,
+          interestId,
+          status: "active",
+        })
+        .onConflictDoNothing({ target: matches.pairKey });
+
+      const [existing] = await db
+        .select()
+        .from(matches)
+        .where(eq(matches.pairKey, canonical.pairKey))
+        .limit(1);
+
+      if (!existing) {
+        throw new Error("Match retrieval after upsert returned empty result");
       }
-      return created.toObject() as IBlock;
+      return existing;
     } catch (error: unknown) {
       mapDatabaseError(error);
     }
   },
 
-  async isBlockedBetween(userAId: string, userBId: string): Promise<boolean> {
-    await connectToDatabase();
-    const a = parseObjectId(userAId, "userAId");
-    const b = parseObjectId(userBId, "userBId");
-    const existing = await BlockModel.exists({
-      $or: [
-        { blockerUserId: a, blockedUserId: b },
-        { blockerUserId: b, blockedUserId: a },
-      ],
-    });
-    return Boolean(existing);
-  },
-
-  async listBlockedPeerIds(userId: string): Promise<string[]> {
-    await connectToDatabase();
-    const validId = parseObjectId(userId, "userId");
-    const docs = await BlockModel.find({
-      $or: [{ blockerUserId: validId }, { blockedUserId: validId }],
-    }).lean<IBlock[]>();
-
-    const peerIds = new Set<string>();
-    for (const doc of docs) {
-      const blocker = doc.blockerUserId.toString();
-      const blocked = doc.blockedUserId.toString();
-      peerIds.add(blocker === validId ? blocked : blocker);
+  async blockUser(
+    blockerUserId: string,
+    blockedUserId: string,
+    reason?: string,
+    executor?: DbExecutor
+  ): Promise<BlockRow> {
+    const db = executor ?? getDb();
+    try {
+      const [created] = await db
+        .insert(blocks)
+        .values({
+          blockerUserId: parseUuid(blockerUserId, "blockerUserId"),
+          blockedUserId: parseUuid(blockedUserId, "blockedUserId"),
+          reason: reason ?? null,
+        })
+        .returning();
+      if (!created) {
+        throw new Error("Block insert returned empty result");
+      }
+      return created;
+    } catch (error: unknown) {
+      mapDatabaseError(error);
     }
-    return Array.from(peerIds);
   },
 
-  async transitionContactRequestStatus(params: {
-    requestId: string;
-    nextStatus: Exclude<ContactRequestStatus, "pending">;
-    reviewerUserId?: string;
-    reviewNote?: string;
-  }): Promise<IContactRequest> {
-    await connectToDatabase();
-    const validId = parseObjectId(params.requestId, "requestId");
-    const existing = await ContactRequestModel.findById(validId);
+  async isBlockedBetween(
+    userAId: string,
+    userBId: string,
+    executor?: DbExecutor
+  ): Promise<boolean> {
+    const db = executor ?? getDb();
+    const a = parseUuid(userAId, "userAId");
+    const b = parseUuid(userBId, "userBId");
+    const rows = await db
+      .select({ id: blocks.id })
+      .from(blocks)
+      .where(
+        or(
+          and(eq(blocks.blockerUserId, a), eq(blocks.blockedUserId, b)),
+          and(eq(blocks.blockerUserId, b), eq(blocks.blockedUserId, a))
+        )
+      )
+      .limit(1);
+    return rows.length > 0;
+  },
+
+  async listBlockedPeerIds(userId: string, executor?: DbExecutor): Promise<string[]> {
+    const db = executor ?? getDb();
+    const validId = parseUuid(userId, "userId");
+    const rows = await db
+      .select({
+        blockerUserId: blocks.blockerUserId,
+        blockedUserId: blocks.blockedUserId,
+      })
+      .from(blocks)
+      .where(or(eq(blocks.blockerUserId, validId), eq(blocks.blockedUserId, validId)));
+
+    const peers = new Set<string>();
+    for (const row of rows) {
+      peers.add(row.blockerUserId === validId ? row.blockedUserId : row.blockerUserId);
+    }
+    return Array.from(peers);
+  },
+
+  async transitionContactRequestStatus(
+    params: {
+      requestId: string;
+      nextStatus: Exclude<ContactRequestStatus, "pending">;
+      reviewerUserId?: string;
+      reviewNote?: string;
+    },
+    executor?: DbExecutor
+  ): Promise<ContactRequestRow> {
+    const db = executor ?? getDb();
+    const validId = parseUuid(params.requestId, "requestId");
+    const [existing] = await db
+      .select()
+      .from(contactRequests)
+      .where(eq(contactRequests.id, validId))
+      .limit(1);
+
     if (!existing) {
       throw new NotFoundError("Contact request not found");
     }
 
     assertContactRequestTransition(existing.status, params.nextStatus);
-    existing.status = params.nextStatus;
-    existing.reviewedAt = new Date();
-    if (params.reviewerUserId) {
-      existing.reviewedByUserId = new Types.ObjectId(
-        parseObjectId(params.reviewerUserId, "reviewerUserId")
-      );
-    }
-    if (params.reviewNote !== undefined) {
-      existing.reviewNote = params.reviewNote;
-    }
 
-    await existing.save();
-    return existing.toObject() as IContactRequest;
+    const [updated] = await db
+      .update(contactRequests)
+      .set({
+        status: params.nextStatus,
+        reviewedAt: new Date(),
+        reviewedByUserId: params.reviewerUserId
+          ? parseUuid(params.reviewerUserId, "reviewerUserId")
+          : existing.reviewedByUserId,
+        reviewNote: params.reviewNote ?? existing.reviewNote,
+        updatedAt: new Date(),
+      })
+      .where(eq(contactRequests.id, validId))
+      .returning();
+
+    if (!updated) {
+      throw new NotFoundError("Contact request not found");
+    }
+    return updated;
   },
 };

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { MEMBERSHIP_TIERS, PAYMENT_PURPOSES } from "@/types/common";
-import { objectIdSchema } from "@/schemas/common";
+import { uuidSchema } from "@/schemas/common";
 
 export const currencySchema = z
   .string()
@@ -12,7 +12,7 @@ export const createPaymentRecordSchema = z
   .object({
     purpose: z.enum(PAYMENT_PURPOSES),
     planCode: z.enum(MEMBERSHIP_TIERS).optional(),
-    targetBiodataId: objectIdSchema.optional(),
+    targetBiodataId: uuidSchema.optional(),
     amountMinor: z.number().int().min(0),
     currency: currencySchema.default("USD"),
   })

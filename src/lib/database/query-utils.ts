@@ -1,43 +1,47 @@
 import { ValidationError } from "@/lib/security/errors";
+import { parseUuid } from "@/lib/security/validation";
 import type { PaginationMeta } from "@/types/api";
 
-const OBJECT_ID_REGEX = /^[a-f\d]{24}$/i;
-
-export function assertNoMongoOperators(value: unknown, path = "input", depth = 0): void {
+export function assertSafeFilterInput(value: unknown, path = "input", depth = 0): void {
   if (depth > 8) {
     throw new ValidationError("Input nesting exceeds allowed depth");
   }
   if (value === null || value === undefined || typeof value !== "object") {
     return;
   }
-
   if (Array.isArray(value)) {
-    value.forEach((item, index) => assertNoMongoOperators(item, `${path}[${index}]`, depth + 1));
+    value.forEach((item, index) => assertSafeFilterInput(item, `${path}[${index}]`, depth + 1));
     return;
   }
-
   for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
-    if (key.startsWith("$") || key.includes(".")) {
-      throw new ValidationError("Forbidden query operator in input", [
-        { field: `${path}.${key}`, message: "Keys starting with '$' or containing '.' are not allowed" },
-      ]);
+    if (key === "__proto__" || key === "constructor" || key === "prototype") {
+      throw new ValidationError("Forbidden property in filter input");
     }
-    assertNoMongoOperators(nested, `${path}.${key}`, depth + 1);
+    assertSafeFilterInput(nested, `${path}.${key}`, depth + 1);
   }
 }
 
-export function escapeRegex(input: string): string {
-  return input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export function escapeLikePattern(input: string): string {
+  return input.replace(/[\\%_]/g, "\\$&");
 }
 
-export function buildCanonicalPairKey(idA: string, idB: string): string {
-  if (!OBJECT_ID_REGEX.test(idA) || !OBJECT_ID_REGEX.test(idB)) {
-    throw new ValidationError("Invalid participant identifier format");
-  }
-  if (idA.toLowerCase() === idB.toLowerCase()) {
+export function buildCanonicalPair(
+  idA: string,
+  idB: string
+): { userAId: string; userBId: string; pairKey: string } {
+  const validA = parseUuid(idA, "userAId");
+  const validB = parseUuid(idB, "userBId");
+
+  if (validA === validB) {
     throw new ValidationError("Self-referencing relationship is not allowed");
   }
-  return [idA.toLowerCase(), idB.toLowerCase()].sort().join(":");
+
+  const [userAId, userBId] = validA < validB ? [validA, validB] : [validB, validA];
+  return {
+    userAId,
+    userBId,
+    pairKey: `${userAId}:${userBId}`,
+  };
 }
 
 export function buildPaginationMeta(page: number, limit: number, total: number): PaginationMeta {
@@ -51,13 +55,29 @@ export function buildPaginationMeta(page: number, limit: number, total: number):
   };
 }
 
-export function parseSortSpec<T extends string>(
-  sortField: string | undefined,
-  allowedFields: readonly T[],
-  defaultField: T,
-  direction: "asc" | "desc" = "desc"
-): Record<string, 1 | -1> {
-  const field = sortField && allowedFields.includes(sortField as T) ? (sortField as T) : defaultField;
-  const order: 1 | -1 = direction === "asc" ? 1 : -1;
-  return { [field]: order, _id: order };
+export function encodeMessageCursor(createdAt: Date, id: string): string {
+  const payload = `${createdAt.toISOString()}|${id}`;
+  return Buffer.from(payload, "utf8").toString("base64url");
+}
+
+export function decodeMessageCursor(cursor: string): { createdAt: Date; id: string } {
+  let decoded: string;
+  try {
+    decoded = Buffer.from(cursor, "base64url").toString("utf8");
+  } catch {
+    throw new ValidationError("Invalid pagination cursor");
+  }
+
+  const [isoDate, rawId] = decoded.split("|");
+  if (!isoDate || !rawId) {
+    throw new ValidationError("Invalid pagination cursor");
+  }
+
+  const createdAt = new Date(isoDate);
+  if (Number.isNaN(createdAt.getTime())) {
+    throw new ValidationError("Invalid pagination cursor timestamp");
+  }
+
+  const id = parseUuid(rawId, "cursor");
+  return { createdAt, id };
 }

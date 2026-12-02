@@ -1,87 +1,93 @@
-# Soulmate 2.0 — Database Schema Reference
+# Soulmate 2.0 — PostgreSQL Database Schema Reference
 
-All implemented models reside in `src/server/models/` with `import "server-only"`, `autoIndex: false`, and strict TypeScript interfaces.
-
----
-
-## 1. Identity & Profile Models (Implemented)
-
-### `users` (`UserModel` — `src/server/models/user.model.ts`)
-- `_id`: `ObjectId`
-- `firebaseUid`: `String` (optional, trimmed; partial unique index when string)
-- `email`: `String` (required, unique, lowercase, trimmed, max 254)
-- `displayName`: `String` (required, trimmed, max 100)
-- `photoUrl`: `String | null`
-- `role`: `"user" | "moderator" | "admin"` (default `"user"`)
-- `accountStatus`: `"active" | "suspended" | "banned"` (default `"active"`)
-- `emailVerified`: `Boolean` (default `false`)
-- `verificationStatus`: `"unverified" | "pending" | "verified" | "rejected"` (default `"unverified"`)
-- `membershipTier`: `"free" | "premium" | "gold"` (default `"free"`)
-- `membershipExpiresAt`: `Date | null`
-- `lastSeenAt`, `deletedAt`: `Date | null`
-- `legacyMigrated`: `Boolean` (default `false`)
-- `createdAt`, `updatedAt`: `Date`
-
-### `biodatas` (`BiodataModel` — `src/server/models/biodata.model.ts`)
-- `_id`: `ObjectId`
-- `biodataId`: `Number` (required, unique, >= 1, allocated via `CounterModel`)
-- `userId`: `ObjectId` ref `User` (required, unique)
-- `biodataType`: `"male" | "female"` (required)
-- `fullName`: `String` (required, max 120)
-- `dob`: `Date` (required; validated age 18–100 in `pre("validate")`)
-- `age`: `Number` (required, 18–100, derived from `dob`)
-- `heightCm`, `heightDisplay`, `weightKg`, `weightDisplay`
-- `maritalStatus`: `"single" | "divorced" | "widowed" | null`
-- `religion`, `sect`, `practiceLevel`, `educationLevel`, `occupation`, `incomeRange`
-- `fathersName`, `mothersName`, `familyType`, `familyValues`
-- `permanentDivision`, `presentDivision`: `Division` enum (required)
-- `complexion`, `diet`, `aboutMe`, `profileImageUrl`, `galleryImageUrls`
-- `expectedPartnerAgeMin`, `expectedPartnerAgeMax` (min 18, max 100), `expectedPartnerHeight`, `expectedPartnerWeight`
-- `privacySetting`: `"public" | "accepted_only" | "blurred"` (default `"public"`)
-- `publicationStatus`: `"draft" | "published" | "hidden" | "rejected"` (default `"published"`)
-- `verificationStatus`: `VerificationStatus` (default `"unverified"`)
-- `isPremium`: `Boolean` (default `false`), `completionScore`: `Number` (0–100), `viewsCount`: `Number` (>= 0)
-- `deletedAt`: `Date | null`
-- `privateContact`: `{ contactEmail, mobileNumber, residentialAddress, guardianContact }` (**all `select: false`** + stripped in `toJSON`)
-- `internalModerationNote`: `String | null` (**`select: false`** + stripped in `toJSON`)
-- `legacyMigrated`: `Boolean`
-
-### `partnerPreferences` (`PartnerPreferenceModel` — `src/server/models/partner-preference.model.ts`)
-- `userId` (unique ref `User`), `preferredBiodataType`, `ageMin` (>= 18), `ageMax` (>= `ageMin`), `preferredDivisions`, `preferredMaritalStatuses`, `preferredReligions`, `preferredSects`, `preferredPracticeLevels`, `preferredFamilyValues`, `minHeightCm`, `maxHeightCm`, `preferredEducationLevels`, `preferredOccupations`.
-
-### `counters` (`CounterModel` — `src/server/models/counter.model.ts`)
-- `_id`: `String` (e.g. `"biodataId"`), `seq`: `Number` (>= 0).
+**Source of Truth:** `src/server/db/schema/*`  
+**Generated Initial Migration:** `drizzle/0000_flaky_shape.sql`  
+**Schema Totals:** 20 normalized tables, 25 native PostgreSQL enums, 43 foreign key constraints, 13 table-level `CHECK` constraints, 38 explicit secondary/partial/unique indexes (71 total PostgreSQL indexes including PKs and column `UNIQUE` constraints).
 
 ---
 
-## 2. Matchmaking & Relationship Models (Implemented)
+## 1. Native PostgreSQL Enums (`src/server/db/schema/enums.ts`)
 
-- **`favourites` (`FavouriteModel`):** `userId`, `targetBiodataId`, `targetUserId`, `legacyMigrated`. Rejects self-reference; unique `(userId, targetBiodataId)`.
-- **`interests` (`InterestModel`):** `senderUserId`, `receiverUserId`, `senderBiodataId`, `receiverBiodataId`, `message`, `status` (`pending | accepted | declined | cancelled`), `respondedAt`. Rejects self-interest; partial unique pending pair.
-- **`matches` (`MatchModel`):** `pairKey` (canonical sorted `idA:idB`, unique), `userIds` (2 distinct ObjectIds), `interestId`, `status` (`active | unmatched`), `matchedAt`, `unmatchedAt`, `unmatchedByUserId`.
-- **`contactRequests` (`ContactRequestModel`):** `requesterUserId`, `targetBiodataId`, `targetUserId`, `paymentId`, `amountMinor` (integer minor units), `currency` (ISO 4217), `status` (`pending | approved | rejected | cancelled`), `reviewedByUserId`, `reviewedAt`, `reviewNote`, `legacyMigrated`, `legacyRequesterEmail`. Rejects self-request.
-- **`blocks` (`BlockModel`):** `blockerUserId`, `blockedUserId`, `reason`. Rejects self-block; unique `(blockerUserId, blockedUserId)`.
-- **`profileViews` (`ProfileViewModel`):** `viewerUserId`, `targetBiodataId`, `targetUserId`, `viewedAt`.
+| Enum | Values |
+|---|---|
+| `user_role` | `user`, `moderator`, `admin` |
+| `account_status` | `active`, `suspended`, `banned` |
+| `verification_status` | `unverified`, `pending`, `verified`, `rejected` |
+| `membership_tier` | `free`, `premium`, `gold` |
+| `biodata_type` | `male`, `female` |
+| `marital_status` | `single`, `divorced`, `widowed` |
+| `practice_level` | `practicing`, `moderately`, `not_practicing` |
+| `family_type` | `nuclear`, `joint` |
+| `family_values` | `traditional`, `moderate`, `liberal` |
+| `division` | `Dhaka`, `Chattogram`, `Sylhet`, `Rajshahi`, `Khulna`, `Barisal`, `Rangpur`, `Mymensingh` |
+| `privacy_setting` | `public`, `accepted_only`, `blurred` |
+| `publication_status` | `draft`, `published`, `hidden`, `rejected` |
+| `interest_status` | `pending`, `accepted`, `declined`, `cancelled` |
+| `match_status` | `active`, `unmatched` |
+| `contact_request_status` | `pending`, `approved`, `rejected`, `cancelled` |
+| `conversation_type` | `direct` |
+| `conversation_status` | `active`, `archived`, `blocked` |
+| `message_type` | `text`, `system` |
+| `notification_type` | `interest_received`, `interest_accepted`, `match_created`, `message_received`, `contact_request_approved`, `contact_request_rejected`, `premium_approved`, `premium_rejected`, `verification_approved`, `verification_rejected`, `system` |
+| `payment_provider` | `stripe`, `legacy` |
+| `payment_purpose` | `contact_request`, `membership` |
+| `payment_status` | `pending`, `succeeded`, `failed`, `refunded`, `cancelled` |
+| `premium_request_status` | `pending`, `approved`, `rejected` |
+| `story_moderation_status` | `pending`, `approved`, `rejected` |
+| `audit_actor_role` | `user`, `moderator`, `admin`, `system` |
 
 ---
 
-## 3. Communication Models (Implemented)
+## 2. Core Table Definitions (20 Active Tables)
 
-- **`conversations` (`ConversationModel`):** `pairKey` (unique), `participants` (2 distinct ObjectIds), `matchId`, `type` (`"direct"`), `status` (`active | archived | blocked`), `lastMessageId`, `lastMessagePreview`, `lastMessageSenderId`, `lastActivityAt`.
-- **`messages` (`MessageModel`):** `conversationId`, `senderUserId`, `content`, `messageType` (`text | system`), `idempotencyKey` (partial unique per conversation), `deliveredAt`, `readAt`, `deletedForUserIds`. Supports cursor pagination via `_id`.
-- **`notifications` (`NotificationModel`):** `recipientUserId`, `actorUserId`, `type`, `title`, `body`, `resourceType`, `resourceId`, `isRead`, `readAt`.
+### 2.1 Identity & Profile Tables
+
+| Table | Primary Key | Key Columns | Constraints & Foreign Keys |
+|---|---|---|---|
+| `users` | `id` (`uuid`) | `firebase_uid` (nullable `varchar(128)`), `email` (`varchar(254)`), `display_name`, `photo_url`, `role`, `account_status`, `email_verified`, `verification_status`, `membership_tier`, `membership_expires_at`, `last_seen_at`, `deleted_at`, `legacy_mongo_id`, `legacy_migrated`, `created_at`, `updated_at` | `UNIQUE(firebase_uid)`, `UNIQUE(email)`, `UNIQUE(legacy_mongo_id)`, `UNIQUE INDEX lower(email)` |
+| `biodatas` | `id` (`uuid`) | `biodata_id` (`integer GENERATED BY DEFAULT AS IDENTITY`), `user_id` (`uuid`), `biodata_type`, `full_name`, `dob` (`date`), `age`, `height_cm`, `height_display`, `weight_kg`, `weight_display`, `marital_status`, `religion`, `sect`, `practice_level`, `education_level`, `occupation`, `income_range`, `fathers_name`, `mothers_name`, `family_type`, `family_values`, `permanent_division`, `present_division`, `complexion`, `diet`, `about_me`, `profile_image_url`, `gallery_image_urls` (`jsonb`), `expected_partner_*`, `privacy_setting`, `publication_status`, `verification_status`, `is_premium`, `completion_score`, `views_count`, `deleted_at`, `legacy_mongo_id`, `legacy_migrated` | `FK user_id -> users(id) ON DELETE CASCADE`, `UNIQUE(biodata_id)`, `UNIQUE(user_id)`, `UNIQUE(legacy_mongo_id)`, `CHECK (age BETWEEN 18 AND 100)`, `CHECK` expected partner age bounds, `CHECK (completion_score BETWEEN 0 AND 100)`, `CHECK (views_count >= 0)` |
+| `biodata_private_contacts` | `biodata_id` (`uuid`) | `contact_email`, `mobile_number`, `residential_address`, `guardian_contact`, `internal_moderation_note`, `created_at`, `updated_at` | **Physically segregated PII table.** `FK biodata_id -> biodatas(id) ON DELETE CASCADE` (strict 1:1) |
+| `partner_preferences` | `id` (`uuid`) | `user_id`, `preferred_biodata_type`, `age_min`, `age_max`, `preferred_divisions` (`jsonb`), `preferred_marital_statuses` (`jsonb`), `preferred_religions` (`jsonb`), `preferred_sects` (`jsonb`), `preferred_practice_levels` (`jsonb`), `preferred_family_values` (`jsonb`), `min_height_cm`, `max_height_cm`, `preferred_education_levels` (`jsonb`), `preferred_occupations` (`jsonb`) | `FK user_id -> users(id) ON DELETE CASCADE`, `UNIQUE(user_id)`, `CHECK (age_min >= 18 AND age_max <= 100 AND age_max >= age_min)` |
+
+### 2.2 Matchmaking & Relationship Tables
+
+| Table | Primary Key | Key Columns | Constraints & Foreign Keys |
+|---|---|---|---|
+| `favourites` | `id` (`uuid`) | `user_id`, `target_biodata_id`, `target_user_id`, `legacy_mongo_id`, `legacy_migrated` | `FKs -> users, biodatas, users (CASCADE)`, `UNIQUE(user_id, target_biodata_id)`, `CHECK (user_id <> target_user_id)` |
+| `interests` | `id` (`uuid`) | `sender_user_id`, `receiver_user_id`, `sender_biodata_id`, `receiver_biodata_id`, `message`, `status`, `responded_at` | `FKs -> users(x2), biodatas(x2) (CASCADE)`, `CHECK (sender_user_id <> receiver_user_id)`, partial `UNIQUE(sender_user_id, receiver_user_id) WHERE status = 'pending'` |
+| `matches` | `id` (`uuid`) | `pair_key`, `user_a_id`, `user_b_id`, `interest_id`, `status`, `matched_at`, `unmatched_at`, `unmatched_by_user_id` | `FK user_a_id/user_b_id -> users (CASCADE)`, `FK interest_id -> interests (RESTRICT)`, `FK unmatched_by_user_id -> users (SET NULL)`, `UNIQUE(pair_key)`, `UNIQUE(user_a_id, user_b_id)`, `CHECK (user_a_id < user_b_id)` |
+| `contact_requests` | `id` (`uuid`) | `requester_user_id`, `target_biodata_id`, `target_user_id`, `payment_id`, `amount_minor` (`bigint`), `currency`, `status`, `reviewed_by_user_id`, `reviewed_at`, `review_note`, `legacy_mongo_id`, `legacy_migrated`, `legacy_requester_email` | `FK requester/target_biodata/target_user (CASCADE)`, `FK payment_id -> payments (SET NULL)`, `FK reviewed_by_user_id -> users (SET NULL)`, `CHECK (requester_user_id <> target_user_id)`, `CHECK (amount_minor >= 0)` |
+| `blocks` | `id` (`uuid`) | `blocker_user_id`, `blocked_user_id`, `reason` | `FKs -> users (CASCADE)`, `UNIQUE(blocker_user_id, blocked_user_id)`, `CHECK (blocker_user_id <> blocked_user_id)` |
+| `profile_views` | `id` (`uuid`) | `viewer_user_id`, `target_biodata_id`, `target_user_id`, `viewed_at` | `FKs -> users, biodatas, users (CASCADE)` |
+
+### 2.3 Communication & Notification Tables
+
+| Table | Primary Key | Key Columns | Constraints & Foreign Keys |
+|---|---|---|---|
+| `conversations` | `id` (`uuid`) | `pair_key`, `match_id`, `type`, `status`, `last_message_id`, `last_message_preview`, `last_message_sender_id`, `last_activity_at` | `FK match_id -> matches (CASCADE)`, `FK last_message_sender_id -> users (SET NULL)`, `UNIQUE(pair_key)` |
+| `conversation_participants` | `(conversation_id, user_id)` | `last_read_message_id`, `last_read_at`, `joined_at` | `FK conversation_id -> conversations (CASCADE)`, `FK user_id -> users (CASCADE)` |
+| `messages` | `id` (`uuid`) | `conversation_id`, `sender_user_id`, `content` (`text`), `message_type`, `idempotency_key`, `delivered_at`, `read_at` | `FK conversation_id -> conversations (CASCADE)`, `FK sender_user_id -> users (RESTRICT)`, partial `UNIQUE(conversation_id, idempotency_key) WHERE idempotency_key IS NOT NULL` |
+| `message_deletions` | `(message_id, user_id)` | `deleted_at` | `FK message_id -> messages (CASCADE)`, `FK user_id -> users (CASCADE)` |
+| `notifications` | `id` (`uuid`) | `recipient_user_id`, `actor_user_id`, `type`, `title`, `body`, `resource_type`, `resource_id`, `is_read`, `read_at` | `FK recipient_user_id -> users (CASCADE)`, `FK actor_user_id -> users (SET NULL)` |
+
+### 2.4 Payments, Stories, Governance & Migration Tables
+
+| Table | Primary Key | Key Columns | Constraints & Foreign Keys |
+|---|---|---|---|
+| `payments` | `id` (`uuid`) | `user_id`, `purpose`, `plan_code`, `target_biodata_id`, `provider`, `provider_payment_intent_id`, `provider_checkout_session_id`, `provider_event_id`, `amount_minor` (`bigint`), `currency`, `status`, `refunded_amount_minor`, `refunded_at`, `cancelled_at`, `legacy_payment_method_id` | `FK user_id -> users (RESTRICT)`, `FK target_biodata_id -> biodatas (SET NULL)`, `CHECK (amount_minor >= 0)`, `CHECK (refunded_amount_minor BETWEEN 0 AND amount_minor)`, `CHECK (char_length(currency) = 3)`, 3 partial `UNIQUE` Stripe idempotency indexes |
+| `premium_requests` | `id` (`uuid`) | `user_id`, `biodata_id`, `requested_tier`, `payment_id`, `status`, `reviewed_by_user_id`, `reviewed_at`, `review_note`, `legacy_mongo_id`, `legacy_migrated`, `legacy_applicant_email` | `FK user_id/biodata_id (CASCADE)`, `FK payment_id/reviewed_by_user_id (SET NULL)`, `CHECK (requested_tier IN ('premium', 'gold'))`, partial `UNIQUE(user_id) WHERE status = 'pending'` |
+| `success_stories` | `id` (`uuid`) | `submitted_by_user_id`, `self_biodata_id`, `partner_biodata_id`, `couple_image_url`, `review`, `marriage_date` (`date`), `rating`, `moderation_status`, `is_featured`, `reviewed_by_user_id`, `reviewed_at`, `legacy_mongo_id`, `legacy_migrated` | `FK submitted_by_user_id/reviewed_by_user_id -> users (SET NULL)`, `CHECK (rating BETWEEN 1 AND 5)` |
+| `audit_logs` | `id` (`uuid`) | `actor_user_id`, `actor_role`, `action`, `resource_type`, `resource_id`, `request_id`, `before` (`jsonb`), `after` (`jsonb`), `ip_address`, `user_agent`, `created_at` | `FK actor_user_id -> users (SET NULL)` (append-only governance log) |
+| `legacy_id_mappings` | `(legacy_collection, legacy_object_id)` | `target_table`, `target_uuid`, `migrated_at` | Deterministic MongoDB ObjectId -> PostgreSQL UUIDv5 reconciliation ledger |
 
 ---
 
-## 4. Payments, Stories & Governance Models (Implemented)
+## 3. Planned Future Tables (`src/types/database-contracts.ts`)
 
-- **`payments` (`PaymentModel`):** `userId`, `purpose` (`contact_request | membership`), `planCode`, `targetBiodataId`, `provider` (`stripe | legacy`), `providerPaymentIntentId`, `providerCheckoutSessionId`, `providerEventId`, `amountMinor` (integer >= 0), `currency` (3-letter uppercase), `status` (`pending | succeeded | failed | refunded | cancelled`), `refundedAmountMinor`, `refundedAt`, `cancelledAt`, `legacyPaymentMethodId`. Never stores card numbers or CVV.
-- **`premiumRequests` (`PremiumRequestModel`):** `userId`, `biodataId`, `requestedTier` (`premium | gold`), `paymentId`, `status` (`pending | approved | rejected`), `reviewedByUserId`, `reviewedAt`, `reviewNote`, `legacyMigrated`, `legacyApplicantEmail`.
-- **`successStories` (`SuccessStoryModel`):** `submittedByUserId`, `selfBiodataId`, `partnerBiodataId`, `coupleImageUrl`, `review`, `marriageDate`, `rating` (1–5), `moderationStatus` (`pending | approved | rejected`), `isFeatured`, `reviewedByUserId`, `reviewedAt`, `legacyMigrated`.
-- **`auditLogs` (`AuditLogModel`):** `actorUserId`, `actorRole`, `action`, `resourceType`, `resourceId`, `requestId`, `before`, `after`, `ipAddress`, `userAgent`, `createdAt` (no `updatedAt`).
-
----
-
-## 5. Planned Future Schemas (Contracts Only — Phases 7–10)
-
-Defined in `src/types/database-contracts.ts`: `ProfileVerificationContract`, `ReportContract`, `MembershipPlanContract`, `SubscriptionContract`, `PlatformSettingsContract`, `OutboxEventContract`.
+Defined as TypeScript contracts for Phases 7–10 (not yet migrated to SQL):
+- `profile_verifications` (`ProfileVerificationContract`) — Phase 7
+- `reports` (`ReportContract`) — Phase 7
+- `membership_plans` (`MembershipPlanContract`) — Phase 9
+- `subscriptions` (`SubscriptionContract`) — Phase 9
+- `platform_settings` (`PlatformSettingsContract`) — Phase 10
+- `outbox_events` (`OutboxEventContract`) — Phase 8/10

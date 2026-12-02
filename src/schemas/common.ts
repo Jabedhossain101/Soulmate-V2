@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { BIODATA_TYPES, DIVISIONS, PRIVACY_SETTINGS } from "@/types/common";
 
-export const objectIdSchema = z
+export const uuidSchema = z
   .string()
-  .regex(/^[a-f\d]{24}$/i, "Must be a valid 24-character identifier");
+  .trim()
+  .uuid("Must be a valid UUID")
+  .transform((val) => val.toLowerCase());
 
 export const paginationQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),

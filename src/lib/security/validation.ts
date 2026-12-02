@@ -3,7 +3,8 @@ import type { ZodError, ZodType } from "zod";
 import type { ApiErrorDetail } from "@/types/api";
 import { ValidationError } from "@/lib/security/errors";
 
-const OBJECT_ID_REGEX = /^[a-f\d]{24}$/i;
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export function formatZodError(error: ZodError): ApiErrorDetail[] {
   return error.issues.map((issue) => ({
@@ -39,11 +40,12 @@ export function parseSearchParams<T>(request: NextRequest, schema: ZodType<T>): 
   return parseWithSchema(schema, paramsObject);
 }
 
-export function parseObjectId(value: string, fieldName = "id"): string {
-  if (!OBJECT_ID_REGEX.test(value)) {
+export function parseUuid(value: string, fieldName = "id"): string {
+  const trimmed = value.trim();
+  if (!UUID_REGEX.test(trimmed)) {
     throw new ValidationError(`Invalid ${fieldName} format`, [
-      { field: fieldName, message: "Must be a valid 24-character hex identifier" },
+      { field: fieldName, message: "Must be a valid UUID" },
     ]);
   }
-  return value;
+  return trimmed.toLowerCase();
 }

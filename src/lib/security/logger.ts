@@ -17,9 +17,9 @@ const REDACTED_KEYS = [
   "api_key",
   "privatekey",
   "private_key",
-  "mongodb_uri",
-  "uri",
+  "database_url",
   "connectionstring",
+  "uri",
 ];
 
 function shouldRedactKey(key: string): boolean {
@@ -32,8 +32,11 @@ export function redactSensitiveData(value: unknown, depth = 0): unknown {
   if (value === null || value === undefined) return value;
 
   if (typeof value === "string") {
+    if (value.startsWith("postgres://") || value.startsWith("postgresql://")) {
+      return "[REDACTED_POSTGRES_URL]";
+    }
     if (value.startsWith("mongodb://") || value.startsWith("mongodb+srv://")) {
-      return "[REDACTED_MONGODB_URI]";
+      return "[REDACTED_LEGACY_URI]";
     }
     return value;
   }
@@ -80,7 +83,6 @@ function emit(level: LogLevel, message: string, context?: Record<string, unknown
   } else if (level === "warn") {
     console.warn(serialized);
   } else {
-    // Use stderr/warn-free stdout in Node without triggering no-console warn rule
     process.stdout.write(`${serialized}\n`);
   }
 }

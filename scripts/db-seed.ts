@@ -1,25 +1,30 @@
-import { Types } from "mongoose";
+import { count, sql } from "drizzle-orm";
 import { loadCliEnvironment } from "./lib/load-env";
-import { getServerEnv } from "@/config/env.server";
-import { assertSeedableDatabaseTarget } from "@/lib/database/guard";
-import { connectToDatabase, disconnectDatabase, isDatabaseConfigured } from "@/lib/database/mongoose";
-import { buildCanonicalPairKey } from "@/lib/database/query-utils";
-import { BiodataModel } from "@/server/models/biodata.model";
-import { ConversationModel } from "@/server/models/conversation.model";
-import { CounterModel } from "@/server/models/counter.model";
-import { FavouriteModel } from "@/server/models/favourite.model";
-import { InterestModel } from "@/server/models/interest.model";
-import { MatchModel } from "@/server/models/match.model";
-import { MessageModel } from "@/server/models/message.model";
-import { NotificationModel } from "@/server/models/notification.model";
-import { PartnerPreferenceModel } from "@/server/models/partner-preference.model";
-import { SuccessStoryModel } from "@/server/models/success-story.model";
-import { UserModel } from "@/server/models/user.model";
+import { createDirectDatabaseClient, type AppDatabase } from "@/lib/database/client";
+import { getDatabaseRuntimeConfig } from "@/lib/database/config";
+import { assertConnectedDatabaseIdentity, validateDatabaseTarget } from "@/lib/database/guard";
+import { buildCanonicalPair } from "@/lib/database/query-utils";
+import { withTransaction } from "@/lib/database/transactions";
+import {
+  biodataPrivateContacts,
+  biodatas,
+  conversationParticipants,
+  conversations,
+  favourites,
+  interests,
+  matches,
+  messages,
+  notifications,
+  partnerPreferences,
+  successStories,
+  users,
+} from "@/server/db/schema";
 
 export interface SeedSummary {
   dbName: string;
   users: number;
   biodatas: number;
+  privateContacts: number;
   partnerPreferences: number;
   favourites: number;
   interests: number;
@@ -30,341 +35,337 @@ export interface SeedSummary {
   successStories: number;
 }
 
-const SEED_IDS = {
-  userMale: new Types.ObjectId("66a000000000000000000001"),
-  userFemale: new Types.ObjectId("66a000000000000000000002"),
-  userAdmin: new Types.ObjectId("66a000000000000000000003"),
-  biodataMale: new Types.ObjectId("66b000000000000000000001"),
-  biodataFemale: new Types.ObjectId("66b000000000000000000002"),
-  favourite: new Types.ObjectId("66c000000000000000000001"),
-  interest: new Types.ObjectId("66d000000000000000000001"),
-  match: new Types.ObjectId("66e000000000000000000001"),
-  conversation: new Types.ObjectId("66f000000000000000000001"),
-  message1: new Types.ObjectId("670000000000000000000001"),
-  notification1: new Types.ObjectId("671000000000000000000001"),
-  story1: new Types.ObjectId("672000000000000000000001"),
-};
+const SEED_UUIDS = {
+  userMale: "11111111-1111-4111-8111-111111111101",
+  userFemale: "11111111-1111-4111-8111-111111111102",
+  userAdmin: "11111111-1111-4111-8111-111111111103",
+  biodataMale: "22222222-2222-4222-8222-222222222201",
+  biodataFemale: "22222222-2222-4222-8222-222222222202",
+  preferenceMale: "33333333-3333-4333-8333-333333333301",
+  favourite: "44444444-4444-4444-8444-444444444401",
+  interest: "55555555-5555-4555-8555-555555555501",
+  match: "66666666-6666-4666-8666-666666666601",
+  conversation: "77777777-7777-4777-8777-777777777701",
+  message1: "88888888-8888-4888-8888-888888888801",
+  notification1: "99999999-9999-4999-8999-999999999901",
+  story1: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa01",
+} as const;
 
-export async function seedDevelopmentDatabase(): Promise<SeedSummary> {
-  const env = getServerEnv();
-  if (!env.MONGODB_URI) {
-    throw new Error("MONGODB_URI is required to run database seed.");
-  }
+export async function seedDevelopmentDatabase(
+  db: AppDatabase,
+  expectedDbName: string
+): Promise<SeedSummary> {
+  const identity = await db.execute<{ db_name: string }>(sql`SELECT current_database() AS db_name`);
+  const actualDb = identity.rows[0]?.db_name ?? "";
+  assertConnectedDatabaseIdentity(actualDb, expectedDbName);
 
-  const { resolvedDbName } = assertSeedableDatabaseTarget({
-    uri: env.MONGODB_URI,
-    dbName: env.MONGODB_DB_NAME,
-    nodeEnv: env.NODE_ENV,
-  });
+  const canonical = buildCanonicalPair(SEED_UUIDS.userMale, SEED_UUIDS.userFemale);
 
-  await connectToDatabase();
+  await withTransaction(
+    async (tx) => {
+      await tx
+        .insert(users)
+        .values([
+          {
+            id: SEED_UUIDS.userMale,
+            firebaseUid: "seed-firebase-male-001",
+            email: "demo.groom@soulmate.example.invalid",
+            displayName: "Zayd Rahman (Demo)",
+            role: "user",
+            accountStatus: "active",
+            emailVerified: true,
+            verificationStatus: "verified",
+            membershipTier: "premium",
+          },
+          {
+            id: SEED_UUIDS.userFemale,
+            firebaseUid: "seed-firebase-female-002",
+            email: "demo.bride@soulmate.example.invalid",
+            displayName: "Maryam Karim (Demo)",
+            role: "user",
+            accountStatus: "active",
+            emailVerified: true,
+            verificationStatus: "verified",
+            membershipTier: "free",
+          },
+          {
+            id: SEED_UUIDS.userAdmin,
+            firebaseUid: "seed-firebase-admin-003",
+            email: "demo.admin@soulmate.example.invalid",
+            displayName: "Portal Admin (Demo)",
+            role: "admin",
+            accountStatus: "active",
+            emailVerified: true,
+            verificationStatus: "verified",
+            membershipTier: "gold",
+          },
+        ])
+        .onConflictDoNothing();
 
-  await UserModel.updateOne(
-    { _id: SEED_IDS.userMale },
-    {
-      $setOnInsert: {
-        _id: SEED_IDS.userMale,
-        firebaseUid: "seed-firebase-male-001",
-        email: "demo.groom@soulmate.example.invalid",
-        displayName: "Zayd Rahman (Demo)",
-        role: "user",
-        accountStatus: "active",
-        emailVerified: true,
-        verificationStatus: "verified",
-        membershipTier: "premium",
-        legacyMigrated: false,
-      },
+      await tx
+        .insert(biodatas)
+        .values([
+          {
+            id: SEED_UUIDS.biodataMale,
+            biodataId: 1001,
+            userId: SEED_UUIDS.userMale,
+            biodataType: "male",
+            fullName: "Zayd Rahman (Demo)",
+            dob: new Date("1995-03-15T00:00:00.000Z"),
+            age: 31,
+            heightCm: 175,
+            heightDisplay: "5'9\"",
+            weightKg: 72,
+            weightDisplay: "72kg",
+            maritalStatus: "single",
+            religion: "Islam",
+            sect: "Sunni",
+            practiceLevel: "practicing",
+            educationLevel: "MSc in Computer Engineering",
+            occupation: "Principal Engineer",
+            permanentDivision: "Dhaka",
+            presentDivision: "Dhaka",
+            expectedPartnerAgeMin: 24,
+            expectedPartnerAgeMax: 30,
+            privacySetting: "public",
+            publicationStatus: "published",
+            verificationStatus: "verified",
+            isPremium: true,
+            completionScore: 95,
+          },
+          {
+            id: SEED_UUIDS.biodataFemale,
+            biodataId: 1002,
+            userId: SEED_UUIDS.userFemale,
+            biodataType: "female",
+            fullName: "Maryam Karim (Demo)",
+            dob: new Date("1998-07-22T00:00:00.000Z"),
+            age: 28,
+            heightCm: 163,
+            heightDisplay: "5'4\"",
+            weightKg: 56,
+            weightDisplay: "56kg",
+            maritalStatus: "single",
+            religion: "Islam",
+            sect: "Sunni",
+            practiceLevel: "practicing",
+            educationLevel: "MBBS",
+            occupation: "Resident Physician",
+            permanentDivision: "Chattogram",
+            presentDivision: "Dhaka",
+            expectedPartnerAgeMin: 27,
+            expectedPartnerAgeMax: 34,
+            privacySetting: "blurred",
+            publicationStatus: "published",
+            verificationStatus: "verified",
+            isPremium: false,
+            completionScore: 92,
+          },
+        ])
+        .onConflictDoNothing();
+
+      await tx.execute(
+        sql`SELECT setval(pg_get_serial_sequence('biodatas', 'biodata_id'), GREATEST((SELECT COALESCE(MAX(biodata_id), 1) FROM biodatas), 1002), true)`
+      );
+
+      await tx
+        .insert(biodataPrivateContacts)
+        .values([
+          {
+            biodataId: SEED_UUIDS.biodataMale,
+            contactEmail: "demo.groom@soulmate.example.invalid",
+            mobileNumber: "+8801700001001",
+          },
+          {
+            biodataId: SEED_UUIDS.biodataFemale,
+            contactEmail: "demo.bride@soulmate.example.invalid",
+            mobileNumber: "+8801700001002",
+          },
+        ])
+        .onConflictDoNothing();
+
+      await tx
+        .insert(partnerPreferences)
+        .values({
+          id: SEED_UUIDS.preferenceMale,
+          userId: SEED_UUIDS.userMale,
+          preferredBiodataType: "female",
+          ageMin: 24,
+          ageMax: 30,
+          preferredDivisions: ["Dhaka", "Chattogram"],
+          preferredMaritalStatuses: ["single"],
+        })
+        .onConflictDoNothing();
+
+      await tx
+        .insert(favourites)
+        .values({
+          id: SEED_UUIDS.favourite,
+          userId: SEED_UUIDS.userMale,
+          targetBiodataId: SEED_UUIDS.biodataFemale,
+          targetUserId: SEED_UUIDS.userFemale,
+        })
+        .onConflictDoNothing();
+
+      await tx
+        .insert(interests)
+        .values({
+          id: SEED_UUIDS.interest,
+          senderUserId: SEED_UUIDS.userMale,
+          receiverUserId: SEED_UUIDS.userFemale,
+          senderBiodataId: SEED_UUIDS.biodataMale,
+          receiverBiodataId: SEED_UUIDS.biodataFemale,
+          message: "Synthetic demo interest request.",
+          status: "accepted",
+          respondedAt: new Date("2026-05-01T10:00:00.000Z"),
+        })
+        .onConflictDoNothing();
+
+      await tx
+        .insert(matches)
+        .values({
+          id: SEED_UUIDS.match,
+          pairKey: canonical.pairKey,
+          userAId: canonical.userAId,
+          userBId: canonical.userBId,
+          interestId: SEED_UUIDS.interest,
+          status: "active",
+        })
+        .onConflictDoNothing();
+
+      await tx
+        .insert(conversations)
+        .values({
+          id: SEED_UUIDS.conversation,
+          pairKey: canonical.pairKey,
+          matchId: SEED_UUIDS.match,
+          type: "direct",
+          status: "active",
+          lastMessageId: SEED_UUIDS.message1,
+          lastMessagePreview: "Assalamu Alaikum! Pleased to connect (synthetic demo).",
+          lastMessageSenderId: SEED_UUIDS.userMale,
+        })
+        .onConflictDoNothing();
+
+      await tx
+        .insert(conversationParticipants)
+        .values([
+          { conversationId: SEED_UUIDS.conversation, userId: canonical.userAId },
+          { conversationId: SEED_UUIDS.conversation, userId: canonical.userBId },
+        ])
+        .onConflictDoNothing();
+
+      await tx
+        .insert(messages)
+        .values({
+          id: SEED_UUIDS.message1,
+          conversationId: SEED_UUIDS.conversation,
+          senderUserId: SEED_UUIDS.userMale,
+          content: "Assalamu Alaikum! Pleased to connect (synthetic demo).",
+          messageType: "text",
+          idempotencyKey: "seed-demo-message-001",
+        })
+        .onConflictDoNothing();
+
+      await tx
+        .insert(notifications)
+        .values({
+          id: SEED_UUIDS.notification1,
+          recipientUserId: SEED_UUIDS.userMale,
+          actorUserId: SEED_UUIDS.userFemale,
+          type: "match_created",
+          title: "New Mutual Match (Demo)",
+          body: "You matched with Maryam Karim (Demo).",
+          resourceType: "match",
+          resourceId: SEED_UUIDS.match,
+          isRead: false,
+        })
+        .onConflictDoNothing();
+
+      await tx
+        .insert(successStories)
+        .values({
+          id: SEED_UUIDS.story1,
+          submittedByUserId: SEED_UUIDS.userMale,
+          selfBiodataId: "1001",
+          partnerBiodataId: "1002",
+          coupleImageUrl: "https://example.invalid/demo/couple.jpg",
+          review: "Synthetic demo success story for development UI testing.",
+          marriageDate: new Date("2026-05-01T00:00:00.000Z"),
+          rating: 5,
+          moderationStatus: "approved",
+          isFeatured: true,
+        })
+        .onConflictDoNothing();
     },
-    { upsert: true }
+    { db }
   );
 
-  await UserModel.updateOne(
-    { _id: SEED_IDS.userFemale },
-    {
-      $setOnInsert: {
-        _id: SEED_IDS.userFemale,
-        firebaseUid: "seed-firebase-female-002",
-        email: "demo.bride@soulmate.example.invalid",
-        displayName: "Maryam Karim (Demo)",
-        role: "user",
-        accountStatus: "active",
-        emailVerified: true,
-        verificationStatus: "verified",
-        membershipTier: "free",
-        legacyMigrated: false,
-      },
-    },
-    { upsert: true }
-  );
-
-  await UserModel.updateOne(
-    { _id: SEED_IDS.userAdmin },
-    {
-      $setOnInsert: {
-        _id: SEED_IDS.userAdmin,
-        firebaseUid: "seed-firebase-admin-003",
-        email: "demo.admin@soulmate.example.invalid",
-        displayName: "Portal Admin (Demo)",
-        role: "admin",
-        accountStatus: "active",
-        emailVerified: true,
-        verificationStatus: "verified",
-        membershipTier: "gold",
-        legacyMigrated: false,
-      },
-    },
-    { upsert: true }
-  );
-
-  await BiodataModel.updateOne(
-    { _id: SEED_IDS.biodataMale },
-    {
-      $setOnInsert: {
-        _id: SEED_IDS.biodataMale,
-        biodataId: 1001,
-        userId: SEED_IDS.userMale,
-        biodataType: "male",
-        fullName: "Zayd Rahman (Demo)",
-        dob: new Date("1995-03-15T00:00:00.000Z"),
-        age: 31,
-        heightCm: 175,
-        heightDisplay: "5'9\"",
-        weightKg: 72,
-        weightDisplay: "72kg",
-        maritalStatus: "single",
-        religion: "Islam",
-        sect: "Sunni",
-        practiceLevel: "practicing",
-        educationLevel: "MSc in Computer Engineering",
-        occupation: "Principal Engineer",
-        permanentDivision: "Dhaka",
-        presentDivision: "Dhaka",
-        expectedPartnerAgeMin: 24,
-        expectedPartnerAgeMax: 30,
-        privacySetting: "public",
-        publicationStatus: "published",
-        verificationStatus: "verified",
-        isPremium: true,
-        completionScore: 95,
-        privateContact: {
-          contactEmail: "demo.groom@soulmate.example.invalid",
-          mobileNumber: "+8801700001001",
-        },
-        legacyMigrated: false,
-      },
-    },
-    { upsert: true }
-  );
-
-  await BiodataModel.updateOne(
-    { _id: SEED_IDS.biodataFemale },
-    {
-      $setOnInsert: {
-        _id: SEED_IDS.biodataFemale,
-        biodataId: 1002,
-        userId: SEED_IDS.userFemale,
-        biodataType: "female",
-        fullName: "Maryam Karim (Demo)",
-        dob: new Date("1998-07-22T00:00:00.000Z"),
-        age: 28,
-        heightCm: 163,
-        heightDisplay: "5'4\"",
-        weightKg: 56,
-        weightDisplay: "56kg",
-        maritalStatus: "single",
-        religion: "Islam",
-        sect: "Sunni",
-        practiceLevel: "practicing",
-        educationLevel: "MBBS",
-        occupation: "Resident Physician",
-        permanentDivision: "Chattogram",
-        presentDivision: "Dhaka",
-        expectedPartnerAgeMin: 27,
-        expectedPartnerAgeMax: 34,
-        privacySetting: "blurred",
-        publicationStatus: "published",
-        verificationStatus: "verified",
-        isPremium: false,
-        completionScore: 92,
-        privateContact: {
-          contactEmail: "demo.bride@soulmate.example.invalid",
-          mobileNumber: "+8801700001002",
-        },
-        legacyMigrated: false,
-      },
-    },
-    { upsert: true }
-  );
-
-  await CounterModel.updateOne(
-    { _id: "biodataId" },
-    { $max: { seq: 1002 } },
-    { upsert: true }
-  );
-
-  await PartnerPreferenceModel.updateOne(
-    { userId: SEED_IDS.userMale },
-    {
-      $setOnInsert: {
-        userId: SEED_IDS.userMale,
-        preferredBiodataType: "female",
-        ageMin: 24,
-        ageMax: 30,
-        preferredDivisions: ["Dhaka", "Chattogram"],
-        preferredMaritalStatuses: ["single"],
-      },
-    },
-    { upsert: true }
-  );
-
-  await FavouriteModel.updateOne(
-    { _id: SEED_IDS.favourite },
-    {
-      $setOnInsert: {
-        _id: SEED_IDS.favourite,
-        userId: SEED_IDS.userMale,
-        targetBiodataId: SEED_IDS.biodataFemale,
-        targetUserId: SEED_IDS.userFemale,
-      },
-    },
-    { upsert: true }
-  );
-
-  await InterestModel.updateOne(
-    { _id: SEED_IDS.interest },
-    {
-      $setOnInsert: {
-        _id: SEED_IDS.interest,
-        senderUserId: SEED_IDS.userMale,
-        receiverUserId: SEED_IDS.userFemale,
-        senderBiodataId: SEED_IDS.biodataMale,
-        receiverBiodataId: SEED_IDS.biodataFemale,
-        message: "Synthetic demo interest request.",
-        status: "accepted",
-        respondedAt: new Date(),
-      },
-    },
-    { upsert: true }
-  );
-
-  const pairKey = buildCanonicalPairKey(
-    SEED_IDS.userMale.toString(),
-    SEED_IDS.userFemale.toString()
-  );
-
-  await MatchModel.updateOne(
-    { _id: SEED_IDS.match },
-    {
-      $setOnInsert: {
-        _id: SEED_IDS.match,
-        pairKey,
-        userIds: [SEED_IDS.userMale, SEED_IDS.userFemale],
-        interestId: SEED_IDS.interest,
-        status: "active",
-      },
-    },
-    { upsert: true }
-  );
-
-  await ConversationModel.updateOne(
-    { _id: SEED_IDS.conversation },
-    {
-      $setOnInsert: {
-        _id: SEED_IDS.conversation,
-        pairKey,
-        participants: [SEED_IDS.userMale, SEED_IDS.userFemale],
-        matchId: SEED_IDS.match,
-        type: "direct",
-        status: "active",
-        lastMessagePreview: "Assalamu Alaikum! Pleased to connect (synthetic demo).",
-        lastMessageSenderId: SEED_IDS.userMale,
-      },
-    },
-    { upsert: true }
-  );
-
-  await MessageModel.updateOne(
-    { _id: SEED_IDS.message1 },
-    {
-      $setOnInsert: {
-        _id: SEED_IDS.message1,
-        conversationId: SEED_IDS.conversation,
-        senderUserId: SEED_IDS.userMale,
-        content: "Assalamu Alaikum! Pleased to connect (synthetic demo).",
-        messageType: "text",
-        idempotencyKey: "seed-demo-message-001",
-      },
-    },
-    { upsert: true }
-  );
-
-  await NotificationModel.updateOne(
-    { _id: SEED_IDS.notification1 },
-    {
-      $setOnInsert: {
-        _id: SEED_IDS.notification1,
-        recipientUserId: SEED_IDS.userMale,
-        actorUserId: SEED_IDS.userFemale,
-        type: "match_created",
-        title: "New Mutual Match (Demo)",
-        body: "You matched with Maryam Karim (Demo).",
-        resourceType: "Match",
-        resourceId: SEED_IDS.match.toString(),
-        isRead: false,
-      },
-    },
-    { upsert: true }
-  );
-
-  await SuccessStoryModel.updateOne(
-    { _id: SEED_IDS.story1 },
-    {
-      $setOnInsert: {
-        _id: SEED_IDS.story1,
-        submittedByUserId: SEED_IDS.userMale,
-        selfBiodataId: "1001",
-        partnerBiodataId: "1002",
-        coupleImageUrl: "https://example.invalid/demo/couple.jpg",
-        review: "Synthetic demo success story for development UI testing.",
-        marriageDate: new Date("2026-05-01T00:00:00.000Z"),
-        rating: 5,
-        moderationStatus: "approved",
-        isFeatured: true,
-        legacyMigrated: false,
-      },
-    },
-    { upsert: true }
-  );
+  const [
+    uCount,
+    bCount,
+    pcCount,
+    ppCount,
+    fCount,
+    iCount,
+    mCount,
+    cCount,
+    msgCount,
+    nCount,
+    sCount,
+  ] = await Promise.all([
+    db.select({ total: count() }).from(users),
+    db.select({ total: count() }).from(biodatas),
+    db.select({ total: count() }).from(biodataPrivateContacts),
+    db.select({ total: count() }).from(partnerPreferences),
+    db.select({ total: count() }).from(favourites),
+    db.select({ total: count() }).from(interests),
+    db.select({ total: count() }).from(matches),
+    db.select({ total: count() }).from(conversations),
+    db.select({ total: count() }).from(messages),
+    db.select({ total: count() }).from(notifications),
+    db.select({ total: count() }).from(successStories),
+  ]);
 
   return {
-    dbName: resolvedDbName,
-    users: await UserModel.countDocuments({}),
-    biodatas: await BiodataModel.countDocuments({}),
-    partnerPreferences: await PartnerPreferenceModel.countDocuments({}),
-    favourites: await FavouriteModel.countDocuments({}),
-    interests: await InterestModel.countDocuments({}),
-    matches: await MatchModel.countDocuments({}),
-    conversations: await ConversationModel.countDocuments({}),
-    messages: await MessageModel.countDocuments({}),
-    notifications: await NotificationModel.countDocuments({}),
-    successStories: await SuccessStoryModel.countDocuments({}),
+    dbName: actualDb,
+    users: uCount[0]?.total ?? 0,
+    biodatas: bCount[0]?.total ?? 0,
+    privateContacts: pcCount[0]?.total ?? 0,
+    partnerPreferences: ppCount[0]?.total ?? 0,
+    favourites: fCount[0]?.total ?? 0,
+    interests: iCount[0]?.total ?? 0,
+    matches: mCount[0]?.total ?? 0,
+    conversations: cCount[0]?.total ?? 0,
+    messages: msgCount[0]?.total ?? 0,
+    notifications: nCount[0]?.total ?? 0,
+    successStories: sCount[0]?.total ?? 0,
   };
 }
 
 async function main(): Promise<void> {
   loadCliEnvironment();
+  const cfg = getDatabaseRuntimeConfig();
+  const targetUrl = cfg.directUrl;
 
-  if (!isDatabaseConfigured()) {
-    process.stderr.write("Error: MONGODB_URI is not configured in .env.local.\n");
+  if (!targetUrl) {
+    process.stderr.write("Error: DATABASE_URL_UNPOOLED (or DATABASE_URL) is not configured.\n");
     process.exitCode = 1;
     return;
   }
 
+  const { resolvedDbName } = validateDatabaseTarget({
+    url: targetUrl,
+    databaseEnv: cfg.databaseEnv,
+    operation: "seed",
+  });
+
+  const { pool, db } = createDirectDatabaseClient(targetUrl);
   try {
-    const summary = await seedDevelopmentDatabase();
+    const summary = await seedDevelopmentDatabase(db, resolvedDbName);
     process.stdout.write(JSON.stringify({ status: "seeded", summary }, null, 2) + "\n");
   } finally {
-    await disconnectDatabase();
+    await pool.end();
   }
 }
 

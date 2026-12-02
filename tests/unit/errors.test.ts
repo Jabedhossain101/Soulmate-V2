@@ -32,28 +32,28 @@ describe("Error handling and sanitization", () => {
   });
 
   it("hides raw messages from unexpected internal errors", () => {
-    const rawDbError = new Error("mongodb+srv://admin:secret@cluster/prod failed");
+    const rawDbError = new Error("postgresql://admin:secret@ep.neon.tech/prod failed");
     const sanitized = sanitizeError(rawDbError);
 
     expect(sanitized.statusCode).toBe(500);
     expect(sanitized.code).toBe("INTERNAL_ERROR");
-    expect(sanitized.message).not.toContain("mongodb+srv");
+    expect(sanitized.message).not.toContain("postgresql://");
     expect(sanitized.message).not.toContain("secret");
   });
 
-  it("redacts sensitive keys and MongoDB URIs in structured logs", () => {
+  it("redacts sensitive keys and PostgreSQL URLs in structured logs", () => {
     const redacted = redactSensitiveData({
       email: "member@example.com",
       password: "super-secret-password",
       apiKey: "sk_test_123",
       nested: {
-        dbUrl: "mongodb+srv://user:pass@cluster0.mongodb.net/db",
+        dbUrl: "postgresql://user:pass@ep-example.aws.neon.tech/neondb?sslmode=require",
       },
     }) as Record<string, unknown>;
 
     expect(redacted.email).toBe("member@example.com");
     expect(redacted.password).toBe("[REDACTED]");
     expect(redacted.apiKey).toBe("[REDACTED]");
-    expect((redacted.nested as Record<string, unknown>).dbUrl).toBe("[REDACTED_MONGODB_URI]");
+    expect((redacted.nested as Record<string, unknown>).dbUrl).toBe("[REDACTED_POSTGRES_URL]");
   });
 });

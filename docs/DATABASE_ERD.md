@@ -1,201 +1,224 @@
-# Soulmate 2.0 — Database Entity-Relationship Diagram (ERD)
+# Soulmate 2.0 — PostgreSQL Entity Relationship Diagram
 
-This ERD covers all **17 implemented Mongoose collections** (Phase 3) and clearly separates **planned collections** (Phases 7–10).
+This ERD reflects the **20 active PostgreSQL tables** generated in `drizzle/0000_flaky_shape.sql` and their foreign key relationships. Planned Phase 7–10 tables (`profile_verifications`, `reports`, `membership_plans`, `subscriptions`, `platform_settings`, `outbox_events`) are documented separately in `src/types/database-contracts.ts`.
+
+---
+
+## 1. Core Identity, Biodata, Matchmaking & Billing ERD
 
 ```mermaid
 erDiagram
-  USERS {
-    ObjectId _id PK
-    string firebaseUid "Partial Unique"
-    string email UK
-    string role
-    string accountStatus
-    string membershipTier
-  }
+    users {
+        uuid id PK
+        varchar firebase_uid UK
+        varchar email UK
+        user_role role
+        account_status account_status
+        membership_tier membership_tier
+        varchar legacy_mongo_id UK
+    }
 
-  BIODATAS {
-    ObjectId _id PK
-    number biodataId UK
-    ObjectId userId UK,FK
-    string biodataType
-    number age "18-100 derived"
-    string permanentDivision
-    string privacySetting
-    string publicationStatus
-    object privateContact "select:false"
-  }
+    biodatas {
+        uuid id PK
+        int biodata_id UK
+        uuid user_id FK
+        biodata_type biodata_type
+        int age
+        division permanent_division
+        privacy_setting privacy_setting
+        publication_status publication_status
+        boolean is_premium
+    }
 
-  PARTNER_PREFERENCES {
-    ObjectId _id PK
-    ObjectId userId UK,FK
-    string preferredBiodataType
-    number ageMin
-    number ageMax
-  }
+    biodata_private_contacts {
+        uuid biodata_id PK
+        varchar contact_email
+        varchar mobile_number
+        varchar residential_address
+        varchar guardian_contact
+    }
 
-  COUNTERS {
-    string _id PK
-    number seq
-  }
+    partner_preferences {
+        uuid id PK
+        uuid user_id FK
+        biodata_type preferred_biodata_type
+        int age_min
+        int age_max
+    }
 
-  FAVOURITES {
-    ObjectId _id PK
-    ObjectId userId FK
-    ObjectId targetBiodataId FK
-    ObjectId targetUserId FK
-  }
+    favourites {
+        uuid id PK
+        uuid user_id FK
+        uuid target_biodata_id FK
+        uuid target_user_id FK
+    }
 
-  INTERESTS {
-    ObjectId _id PK
-    ObjectId senderUserId FK
-    ObjectId receiverUserId FK
-    ObjectId senderBiodataId FK
-    ObjectId receiverBiodataId FK
-    string status "Partial Unique when pending"
-  }
+    interests {
+        uuid id PK
+        uuid sender_user_id FK
+        uuid receiver_user_id FK
+        uuid sender_biodata_id FK
+        uuid receiver_biodata_id FK
+        interest_status status
+    }
 
-  MATCHES {
-    ObjectId _id PK
-    string pairKey UK
-    ObjectId[] userIds FK
-    ObjectId interestId FK
-    string status
-  }
+    matches {
+        uuid id PK
+        varchar pair_key UK
+        uuid user_a_id FK
+        uuid user_b_id FK
+        uuid interest_id FK
+        match_status status
+    }
 
-  CONTACT_REQUESTS {
-    ObjectId _id PK
-    ObjectId requesterUserId FK
-    ObjectId targetBiodataId FK
-    ObjectId targetUserId FK
-    ObjectId paymentId FK
-    number amountMinor
-    string status
-  }
+    blocks {
+        uuid id PK
+        uuid blocker_user_id FK
+        uuid blocked_user_id FK
+    }
 
-  BLOCKS {
-    ObjectId _id PK
-    ObjectId blockerUserId FK
-    ObjectId blockedUserId FK
-  }
+    profile_views {
+        uuid id PK
+        uuid viewer_user_id FK
+        uuid target_biodata_id FK
+        uuid target_user_id FK
+    }
 
-  PROFILE_VIEWS {
-    ObjectId _id PK
-    ObjectId viewerUserId FK
-    ObjectId targetBiodataId FK
-    ObjectId targetUserId FK
-    date viewedAt
-  }
+    payments {
+        uuid id PK
+        uuid user_id FK
+        uuid target_biodata_id FK
+        payment_purpose purpose
+        bigint amount_minor
+        varchar currency
+        payment_status status
+    }
 
-  CONVERSATIONS {
-    ObjectId _id PK
-    string pairKey UK
-    ObjectId[] participants FK
-    ObjectId matchId FK
-    date lastActivityAt
-  }
+    contact_requests {
+        uuid id PK
+        uuid requester_user_id FK
+        uuid target_biodata_id FK
+        uuid target_user_id FK
+        uuid payment_id FK
+        contact_request_status status
+    }
 
-  MESSAGES {
-    ObjectId _id PK
-    ObjectId conversationId FK
-    ObjectId senderUserId FK
-    string idempotencyKey "Partial Unique per conversation"
-    date readAt
-  }
+    premium_requests {
+        uuid id PK
+        uuid user_id FK
+        uuid biodata_id FK
+        uuid payment_id FK
+        membership_tier requested_tier
+        premium_request_status status
+    }
 
-  NOTIFICATIONS {
-    ObjectId _id PK
-    ObjectId recipientUserId FK
-    ObjectId actorUserId FK
-    string type
-    boolean isRead
-  }
-
-  PAYMENTS {
-    ObjectId _id PK
-    ObjectId userId FK
-    string providerPaymentIntentId "Partial Unique"
-    string providerEventId "Partial Unique"
-    number amountMinor
-    string currency
-    string status
-  }
-
-  PREMIUM_REQUESTS {
-    ObjectId _id PK
-    ObjectId userId FK
-    ObjectId biodataId FK
-    ObjectId paymentId FK
-    string status "Partial Unique when pending"
-  }
-
-  SUCCESS_STORIES {
-    ObjectId _id PK
-    ObjectId submittedByUserId FK
-    string moderationStatus
-    boolean isFeatured
-  }
-
-  AUDIT_LOGS {
-    ObjectId _id PK
-    ObjectId actorUserId FK
-    string action
-    string resourceType
-    string resourceId
-  }
-
-  PLANNED_PROFILE_VERIFICATIONS {
-    ObjectId _id PK
-    ObjectId userId FK
-    string status "Planned Phase 7"
-  }
-
-  PLANNED_REPORTS {
-    ObjectId _id PK
-    ObjectId reporterUserId FK
-    ObjectId reportedUserId FK
-    string status "Planned Phase 7/10"
-  }
-
-  PLANNED_SUBSCRIPTIONS {
-    ObjectId _id PK
-    ObjectId userId FK
-    string planCode "Planned Phase 9"
-    string status
-  }
-
-  PLANNED_OUTBOX_EVENTS {
-    ObjectId _id PK
-    string eventId UK
-    string deliveryStatus "Planned Phase 8"
-  }
-
-  USERS ||--o| BIODATAS : "owns"
-  USERS ||--o| PARTNER_PREFERENCES : "configures"
-  USERS ||--o{ FAVOURITES : "saves"
-  BIODATAS ||--o{ FAVOURITES : "bookmarked_in"
-  USERS ||--o{ INTERESTS : "sends_or_receives"
-  INTERESTS ||--o| MATCHES : "results_in"
-  MATCHES ||--o| CONVERSATIONS : "unlocks"
-  CONVERSATIONS ||--o{ MESSAGES : "contains"
-  USERS ||--o{ CONTACT_REQUESTS : "requests"
-  BIODATAS ||--o{ CONTACT_REQUESTS : "target_of"
-  PAYMENTS ||--o{ CONTACT_REQUESTS : "funds"
-  PAYMENTS ||--o{ PREMIUM_REQUESTS : "funds"
-  USERS ||--o{ BLOCKS : "blocks"
-  USERS ||--o{ PROFILE_VIEWS : "views"
-  USERS ||--o{ NOTIFICATIONS : "receives"
-  USERS ||--o{ PAYMENTS : "initiates"
-  USERS ||--o{ PREMIUM_REQUESTS : "submits"
-  USERS ||--o{ SUCCESS_STORIES : "submits"
-  USERS ||--o{ AUDIT_LOGS : "performs"
-  USERS ||--o{ PLANNED_PROFILE_VERIFICATIONS : "submits_future"
-  USERS ||--o{ PLANNED_REPORTS : "files_future"
-  USERS ||--o{ PLANNED_SUBSCRIPTIONS : "holds_future"
+    users ||--o| biodatas : owns
+    biodatas ||--o| biodata_private_contacts : isolates_pii
+    users ||--o| partner_preferences : configures
+    users ||--o{ favourites : saves
+    biodatas ||--o{ favourites : saved_by
+    users ||--o{ interests : sends_or_receives
+    interests ||--o| matches : produces
+    users ||--o{ matches : participates_in
+    users ||--o{ blocks : blocks
+    users ||--o{ profile_views : views
+    biodatas ||--o{ profile_views : viewed_in
+    users ||--o{ payments : pays
+    payments ||--o{ contact_requests : backs
+    payments ||--o{ premium_requests : backs
+    users ||--o{ contact_requests : requests
+    biodatas ||--o{ contact_requests : unlocks
+    users ||--o{ premium_requests : applies
+    biodatas ||--o{ premium_requests : upgrades
 ```
 
-## Key Relationship & Integrity Constraints
+---
 
-- **1:1 Ownership:** `users._id -> biodatas.userId` (unique) and `users._id -> partnerPreferences.userId` (unique).
-- **Self-Reference Prevention:** Enforced at schema `pre("validate")` and utility layer (`buildCanonicalPairKey`) on `favourites`, `interests`, `matches`, `contactRequests`, `blocks`, and `conversations`.
-- **Canonical Uniqueness:** `matches.pairKey` and `conversations.pairKey` sort participant ObjectIds lexicographically (`minId:maxId`) so `(A, B)` and `(B, A)` never produce duplicate rows.
-- **State-Scoped Uniqueness:** `interests` uses a partial unique index for `status: "pending"` so users can re-initiate if an earlier interest was declined/cancelled, without allowing duplicate pending spam.
+## 2. Messaging, Notifications, Stories, Audit & Legacy Mapping ERD
+
+```mermaid
+erDiagram
+    users {
+        uuid id PK
+        varchar email UK
+    }
+
+    matches {
+        uuid id PK
+        varchar pair_key UK
+    }
+
+    conversations {
+        uuid id PK
+        varchar pair_key UK
+        uuid match_id FK
+        conversation_status status
+        timestamptz last_activity_at
+    }
+
+    conversation_participants {
+        uuid conversation_id PK
+        uuid user_id PK
+        uuid last_read_message_id
+        timestamptz last_read_at
+    }
+
+    messages {
+        uuid id PK
+        uuid conversation_id FK
+        uuid sender_user_id FK
+        text content
+        varchar idempotency_key
+        timestamptz created_at
+    }
+
+    message_deletions {
+        uuid message_id PK
+        uuid user_id PK
+        timestamptz deleted_at
+    }
+
+    notifications {
+        uuid id PK
+        uuid recipient_user_id FK
+        uuid actor_user_id FK
+        notification_type type
+        boolean is_read
+    }
+
+    success_stories {
+        uuid id PK
+        uuid submitted_by_user_id FK
+        varchar self_biodata_id
+        varchar partner_biodata_id
+        story_moderation_status moderation_status
+        int rating
+    }
+
+    audit_logs {
+        uuid id PK
+        uuid actor_user_id FK
+        audit_actor_role actor_role
+        varchar action
+        varchar resource_type
+        varchar resource_id
+    }
+
+    legacy_id_mappings {
+        varchar legacy_collection PK
+        varchar legacy_object_id PK
+        varchar target_table
+        uuid target_uuid
+    }
+
+    matches ||--o| conversations : unlocks
+    conversations ||--o{ conversation_participants : has_members
+    users ||--o{ conversation_participants : joins
+    conversations ||--o{ messages : contains
+    users ||--o{ messages : sends
+    messages ||--o{ message_deletions : hidden_for
+    users ||--o{ message_deletions : deletes_for_self
+    users ||--o{ notifications : receives
+    users ||--o{ success_stories : submits
+    users ||--o{ audit_logs : audited_as
+```
